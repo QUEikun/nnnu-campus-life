@@ -20,13 +20,24 @@ import java.net.URLEncoder
  *
  * 判定「是否在教学区校园网」三条同时满足才动作，避免在宿舍（运营商代拨）误触发：
  *   1) 能连上校园 WiFi 且网关可达
- *   2) 网关是学校认证地址（192.168.36.10 / 210.36.87.10）
+ *   2) 网关在使用者自己填的认证网关列表里（`net_gateways`）
  *   3) 联网探测（generate_204）被拦截
  */
 object CampusNetAuth {
 
-    /** 武鸣校区在前（用户主用），明秀 / 五合在后 */
-    val GATEWAYS = listOf("http://192.168.36.10", "http://210.36.87.10")
+    const val KEY_GATEWAYS = "net_gateways"
+
+    /**
+     * 认证网关候选。代码里不写死任何校方地址，由使用者自己在「校园网」页填
+     * （英文逗号 / 中文逗号 / 空格 / 换行分隔，可以填多个）；填了优先用它，
+     * 不填也不影响使用 —— 门户地址默认靠劫持探测（generate_204 的 302 Location）自动发现。
+     */
+    fun gateways(ctx: Context): List<String> =
+        (IcsStore.prefs(ctx).getString(KEY_GATEWAYS, "") ?: "")
+            .split(',', '，', ' ', '\n')
+            .map { it.trim().trimEnd('/') }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
 
     const val KEY_USER = "net_user"
     const val KEY_PASS = "net_pass"
@@ -110,7 +121,8 @@ object CampusNetAuth {
     /** 网关可达就返回它的地址，不可达返回 null（说明不是教学区校园网） */
     fun reachableGateway(ctx: Context? = null): String? {
         val net = ctx?.let { wifiNetwork(it) }
-        for (g in GATEWAYS) {
+        val candidates = ctx?.let { gateways(it) } ?: emptyList()
+        for (g in candidates) {
             val code = if (net != null) codeOn(net, g) else runCatching {
                 val c = (URL(g).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 2000
@@ -131,8 +143,8 @@ object CampusNetAuth {
 
     /**
      * 一键认证：按门户类型逐个协议试。
-     * 南宁师大武鸣校区实测是「城市热点 Dr.COM（哆点）」新版门户：
-     *   门户页 http://192.168.36.10/（被 302 劫持过去），登录接口在 801 端口的
+     * 本校实测是「城市热点 Dr.COM（哆点）」新版门户：
+     *   门户页 http://<门户IP>/（被 302 劫持过去），登录接口在 801 端口的
      *   /eportal/portal/login?callback=dr1003&login_method=0&user_account=,0,<学号>&user_password=...
      * 锐捷 ePortal、通用表单只作兜底（换校区/换设备时可能命中）。
      */
@@ -376,8 +388,8 @@ object CampusNetAuth {
             cands.add("http://$gw:8000/")
         }
         lp.dnsServers?.forEach { cands.add("http://${it.hostAddress}/") }
-        // 已知门户（武鸣校区 Dr.COM 192.168.36.10）直接当候选：劫持探测偶尔拿不到 Location 时兜底
-        GATEWAYS.forEach { cands.add("$it/") }
+        // 使用者自己填的门户地址直接当候选：劫持探测偶尔拿不到 Location 时兜底
+        gateways(ctx).forEach { cands.add("$it/") }
         for (c in cands) {
             val body = httpGet(net, c) ?: continue
             val low = body.lowercase()

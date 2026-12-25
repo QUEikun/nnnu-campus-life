@@ -60,6 +60,10 @@ fun NetAuthScreen() {
         mutableStateOf(decodePass(prefs.getString(CampusNetAuth.KEY_PASS, "") ?: ""))
     }
     var auto by remember { mutableStateOf(prefs.getBoolean(CampusNetAuth.KEY_AUTO, false)) }
+    // 认证网关地址由使用者自己填，代码里不带任何学校地址
+    var gwText by remember {
+        mutableStateOf(prefs.getString(CampusNetAuth.KEY_GATEWAYS, "") ?: "")
+    }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("点「检测状态」看看现在是不是已经能上网") }
     var gateway by remember { mutableStateOf<String?>(null) }
@@ -72,6 +76,7 @@ fun NetAuthScreen() {
             .putString(CampusNetAuth.KEY_USER, user.trim())
             .putString(CampusNetAuth.KEY_PASS, encodePass(pass))
             .putBoolean(CampusNetAuth.KEY_AUTO, auto)
+            .putString(CampusNetAuth.KEY_GATEWAYS, gwText.trim())
             .apply()
     }
 
@@ -111,7 +116,7 @@ fun NetAuthScreen() {
             }
             status = "正在找认证门户并认证…"
             val res = withContext(Dispatchers.IO) {
-                // 门户地址靠劫持发现，硬编码网关在武鸣这种 10.0.0.0/18 的网里打不通
+                // 门户地址靠劫持发现；网关在 /18 这种大内网里常常没有 HTTP，不能当唯一入口
                 val portal = CampusNetAuth.discoverPortal(ctx)
                 val gw = CampusNetAuth.reachableGateway(ctx) ?: portal
                 if (gw == null) CampusNetAuth.Result(false, "没发现认证门户，也连不上学校认证网关——先确认连着教室/图书馆的校园 WiFi")
@@ -171,7 +176,7 @@ fun NetAuthScreen() {
 
     if (showWeb) {
         PortalWebView(
-            url = webUrl ?: gateway ?: CampusNetAuth.GATEWAYS.first(),
+            url = webUrl ?: gateway ?: CampusNetAuth.gateways(ctx).firstOrNull() ?: "about:blank",
             user = user,
             pass = pass,
             autoSubmit = webAuto,
@@ -211,6 +216,19 @@ fun NetAuthScreen() {
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = gwText,
+                        onValueChange = { gwText = it },
+                        label = { Text("认证网关地址（可不填）") },
+                        placeholder = { Text("例如 http://10.0.0.1，多个用逗号隔开") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "不填也能用：App 会先看联网探测被 302 劫持到哪里，从跳转地址里认出认证门户。" +
+                                "填了只是多一条兜底（劫持探测偶尔拿不到跳转地址）。",
+                        style = MaterialTheme.typography.bodySmall
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { oneKey() }, enabled = !busy) { Text("一键认证") }
@@ -263,7 +281,7 @@ private fun PortalWebView(url: String, user: String, pass: String, autoSubmit: B
     var logged by remember { mutableStateOf(false) }
     var noField by remember { mutableStateOf(false) }
 
-    // 关键：手机开着移动数据时，进程默认走 5G，校园内网 192.168.36.10 会打不开（白屏）。
+    // 关键：手机开着移动数据时，进程默认走 5G，校园内网 <门户IP> 会打不开（白屏）。
     // 认证页必须把整个进程绑到 Wi-Fi 这个 Network 上。
     DisposableEffect(Unit) {
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager

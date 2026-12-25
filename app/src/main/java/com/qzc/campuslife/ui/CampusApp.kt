@@ -418,7 +418,7 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
 
             item {
                 Text(
-                    "v0.40 · 自用单机版",
+                    "v0.41 · 自用单机版",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

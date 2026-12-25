@@ -14,7 +14,8 @@ import android.widget.Toast
  * 结果只停在云闪付首页，进不去小程序。
  * 从分享页的 JS（shareRutineHelp.js）里扒出真正的落地 scheme 是：
  *   upwallet://applet?encryptAppId=..&toLink=..&partnerId=..&scenarioId=1006
- * 真机实测这条一进去就是「南宁师范大学武鸣 热水」小程序的首页（附近设备 / 充电中心 / 附近设备扫码）。
+ * 真机实测这条一进去就是「热水」小程序的首页（附近设备 / 充电中心 / 附近设备扫码）。
+ * 下面的 appid / partnerId 是按某一所学校的水务服务抓的，换学校要自己从分享页 JS 里重新扒。
  */
 fun openHotWater(ctx: Context) {
     val applet = "upwallet://applet" +

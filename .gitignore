@@ -15,12 +15,13 @@ local.properties
 *.iml
 .DS_Store
 
-# 产物与签名，不进仓库
+# 产物与签名，不进仓库（apk/ 下是给使用者直接下载的成品包，放行）
 *.apk
 *.aab
 *.ap_
 *.jks
 *.keystore
+!apk/*.apk
 
 # 临时
 *.log
