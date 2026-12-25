@@ -1,0 +1,27 @@
+# Gradle / build
+.gradle/
+build/
+app/build/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 本机配置（含 SDK 绝对路径）
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# 产物与签名，不进仓库
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+
+# 临时
+*.log
+*.hprof
