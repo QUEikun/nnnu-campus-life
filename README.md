@@ -10,7 +10,7 @@
 
 不想装 Android Studio 的，直接下仓库里编译好的包：
 
-- [`apk/nnnu-campus-life-v0.41.apk`](apk/nnnu-campus-life-v0.41.apk)（约 9.3 MB，debug 签名，Android 8.0+ / minSdk 26）
+- [`apk/nnnu-campus-life-v0.41.apk`](apk/nnnu-campus-life-v0.41.apk)（约 9.6 MB，debug 签名，Android 8.0+ / minSdk 26）
 - 也可以在右侧 **Releases** 里下同一份。
 
 装法：手机点开下载好的 apk → 允许「安装未知应用」→ 安装。覆盖安装会保留原有课表和设置（同一个包名）。debug 签名和 Play 上你见过的包不同，属正常。
