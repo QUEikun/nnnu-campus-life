@@ -22,14 +22,20 @@ object IcsStore {
     private const val PREF = "campus"
     private const val KEY_ICS = "ics_text"
     private const val KEY_START = "semester_start"
+    private const val KEY_ICS_UPDATED = "ics_updated_at"
 
     fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 
     fun loadIcs(ctx: Context): String = prefs(ctx).getString(KEY_ICS, "") ?: ""
 
     fun saveIcs(ctx: Context, text: String) {
-        prefs(ctx).edit().putString(KEY_ICS, text).apply()
+        prefs(ctx).edit()
+            .putString(KEY_ICS, text)
+            .putLong(KEY_ICS_UPDATED, System.currentTimeMillis())
+            .apply()
     }
+
+    fun lastIcsUpdated(ctx: Context): Long = prefs(ctx).getLong(KEY_ICS_UPDATED, 0L)
 
     /** 学期第 1 周的周一，默认取当年 9 月 1 日所在周的周一 */
     fun semesterStart(ctx: Context): LocalDate {

@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.ExamItem
 import com.qzc.campuslife.data.ExamStore
 
@@ -60,19 +61,24 @@ private val examEntries = listOf(
 )
 
 @Composable
-fun ExamScreen() {
+fun ExamScreen(
+    autoOpenLogin: Boolean = false,
+    onLoginFinished: (Boolean) -> Unit = {}
+) {
     val ctx = LocalContext.current
     var exams by remember { mutableStateOf(ExamStore.load(ctx)) }
-    var showLogin by remember { mutableStateOf(false) }
+    var showLogin by remember { mutableStateOf(autoOpenLogin) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { LocalExamCard(exams, onRefresh = { showLogin = true }, onClear = {
-            ExamStore.clear(ctx)
-            exams = emptyList()
-        }) }
+        item { LocalExamCard(exams, DataHooks.daysSince(ExamStore.lastUpdated(ctx)),
+            onRefresh = { showLogin = true }, onClear = {
+                ExamStore.clear(ctx)
+                exams = emptyList()
+                DataHooks.afterExamChanged(ctx)
+            }) }
 
         items(examEntries) { e ->
             Card(Modifier.fillMaxWidth()) {
@@ -107,11 +113,13 @@ fun ExamScreen() {
 
     if (showLogin) {
         EduExamScreen(
-            onDismiss = { showLogin = false },
+            onDismiss = { showLogin = false; onLoginFinished(false) },
             onImported = { list ->
                 ExamStore.save(ctx, list)
                 exams = list
                 showLogin = false
+                DataHooks.afterExamChanged(ctx)
+                onLoginFinished(true)
             }
         )
     }
@@ -119,7 +127,12 @@ fun ExamScreen() {
 
 /** 校内考试安排：抓回来就存本地，之后不联网也能看 */
 @Composable
-private fun LocalExamCard(exams: List<ExamItem>, onRefresh: () -> Unit, onClear: () -> Unit) {
+private fun LocalExamCard(
+    exams: List<ExamItem>,
+    daysSinceSync: Long?,
+    onRefresh: () -> Unit,
+    onClear: () -> Unit
+) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Text("校内考试安排", style = MaterialTheme.typography.titleMedium)
@@ -127,7 +140,12 @@ private fun LocalExamCard(exams: List<ExamItem>, onRefresh: () -> Unit, onClear:
                 if (exams.isEmpty()) {
                     "还没查过。点下面按钮登录一次教务，考试时间、地点、座位号会直接抓进这里，以后不联网也能看。"
                 } else {
-                    "共 ${exams.size} 场，最后一次查询的结果存在本机。"
+                    val fresh = when (daysSinceSync) {
+                        null -> "从未同步"
+                        0L -> "今天同步"
+                        else -> "$daysSinceSync 天前同步"
+                    }
+                    "共 ${exams.size} 场，最后一次查询的结果存在本机（$fresh）。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)

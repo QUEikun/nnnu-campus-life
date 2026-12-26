@@ -3,7 +3,7 @@
 > 写给下一个接手改代码的 AI（或人）。把这份读完，再看 `README.md`（对外介绍）和 `设计说明.md`（每个版本为什么这么改的历史台账）。
 > 目标：让你在不动手试错的前提下知道**代码在哪、状态存在哪、哪些坑已经踩过、改一处要连带改哪几处**。
 
-当前版本：**v0.42**（`versionCode = 42`，`versionName = "0.42"`），最后一次构建通过、真机验证通过。
+当前版本：**v0.46**（`versionCode = 46`，`versionName = "0.46"`），构建与 JVM 单测通过、真机验证通过。
 
 ---
 
@@ -12,7 +12,7 @@
 一个人的 Android 校园聚合 App：**单 Activity + 一个 `when(route)` 路由 + SharedPreferences 当数据库 + 零后端**。
 包名 `com.qzc.campuslife`，Kotlin + Jetpack Compose（Material 3），minSdk 26 / targetSdk 35 / compileSdk 35，AGP 8.7.3、Kotlin 2.0.21、Gradle 8.9。
 
-功能：课表（周方格）、校内考试、校园网认证、取件码、热水澡（云闪付小程序）、微信/支付宝付款码、6 个桌面小部件、长按桌面图标直达、可选的应用锁。
+功能：课表（周方格）、校内考试、校园网认证、取件码、热水澡（云闪付小程序）、微信/支付宝付款码、6 个桌面小部件、长按桌面图标直达、可选的应用锁；v0.43 新增本地提醒、课表导出系统日历/.ics、同步时间戳与一键刷新、取件码本机备忘、校历与速查、Keystore 凭据加密；v0.44 新增「两个都刷新」串行刷新、Hero 大卡直达课表与倒计时、多选提醒时间列表（默认全关）；v0.45 新增课表「更多」折叠与周数选择、提醒卡片展开与一键取消、应用锁默认关、重进刷新、语录与动效、自适应图标三层；v0.46 把刷新弹窗三选项收成一列、周数选择换成 iOS 时钟式滚轮。
 
 ---
 
@@ -89,28 +89,38 @@ Get-FileHash app-debug.apk -Algorithm MD5
 ```
 app/src/main/java/com/qzc/campuslife/
 ├── MainActivity.kt          313  Activity 本体：主题、Brand 配色、应用锁 LockGate、
-│                                动态快捷方式 pushShortcuts + emoji 图标、网络监听 registerNetWatch
+│                                动态快捷方式 pushShortcuts + 渐变圆底 emoji 图标、网络监听 registerNetWatch、
+│                                refreshTick 回前台刷新、ensureLockDefault 一次性关应用锁
 ├── data/                    纯 Kotlin 逻辑，不依赖 Compose
-│   ├── BellSchedule.kt      105  作息表：13 小节 / 7 大节，节次标签 ↔ 时间换算
-│   ├── CampusNetAuth.kt     466  校园网：probe / discoverPortal / login(Dr.COM+ePortal+通用表单) / autoAuthOnce
-│   ├── EduCourses.kt        153  课表模型 EduCourse、转 Occurrence（按学期起始算日期）、EduStore（edu_json 读写）
-│   ├── EduFileParser.kt     336  教务导出文件（HTML/xls 表格）→ EduCourse
-│   ├── ExamStore.kt          46  ExamItem 与 exam_json 读写
-│   └── IcsParser.kt         153  IcsStore.prefs(ctx)（全 App 唯一的 SharedPreferences 入口，name = "campus"）
+│   ├── BellSchedule.kt       // 作息表：13 小节 / 7 大节，节次标签 ↔ 时间换算（区间展开）
+│   ├── CampusNetAuth.kt      // 校园网：probe / discoverPortal / login / autoAuthOnce（去抖/单飞/退避）
+│   ├── EduCourses.kt         // 课表模型 EduCourse、转 Occurrence、EduStore（edu_json + 同步时间戳）
+│   ├── EduFileParser.kt      // 教务导出文件（HTML/xls 表格）→ EduCourse
+│   ├── ExamStore.kt          // ExamItem 与 exam_json 读写 + 同步时间戳
+│   ├── IcsParser.kt          // IcsStore.prefs(ctx)（全 App 唯一的 SharedPreferences 入口，name = "campus"）
+│   ├── SecretBox.kt          // Android Keystore AES-GCM 凭据加密 + 旧异或格式迁移
+│   ├── WebScripts.kt         // 6 段注入 JS 常量集中存放（MOBILE_CSS/DETECT/CAS_AUTOFILL/GRAB/GRAB_EXAM/PORTAL_FILL）
+│   ├── ReminderCenter.kt     // 本地通知与闹钟调度 + 多选提醒时间 + cancelEverything 一键取消 + 两个 Receiver
+│   ├── Countdown.kt          // 距下一节课 / 距考试的口语化倒计时（纯 JVM）
+│   ├── CalendarExport.kt     // 课表写入系统日历 / 标准 .ics（稳定 UID）
+│   ├── ParcelMemoStore.kt    // 手动取件码备忘与到期提醒
+│   └── DataHooks.kt          // 数据变更后的提醒重排 + 小部件刷新
 ├── ui/
-│   ├── CampusApp.kt        1116  全部界面：路由表、Hero 首页、自定义常用（拖动排序）、
-│   │                            外框 FeaturePage、取件码 ParcelScreen 与各家深链降级、微信收款码
-│   ├── EduImportScreen.kt  1022  教务 WebView 登录（三态）+ CAS 自动填表 + GRAB_JS 抓课表 + 密码加解密
-│   ├── EduExamScreen.kt     664  同一套登录壳抓考试（GRAB_EXAM_JS）
-│   ├── TimetableScreen.kt   432  周方格课表、周切换、学期起始设置、登录页入口
-│   ├── ExamScreen.kt        191  考试入口列表（校内考试 + 等级考试）
-│   ├── NetAuthScreen.kt     421  校园网页面：状态卡、一键认证、认证页 WebView（PORTAL_FILL_JS）、网关地址输入
-│   ├── HotWaterScreen.kt    236  云闪付热水小程序：hw_* 配置读写、分享链接解析、拉起 scheme、配置页
-│   └── PayCode.kt            63  支付宝付款码深链、微信付款码资源
-└── widget/Widgets.kt        228  6 个独立小部件 Provider + PendingIntent 路由
+│   ├── CampusApp.kt          // 路由转场、Hero 情境卡与倒计时、刷新联动、可展开提醒卡、鸡汤语录、自定义常用、取件码与备忘
+│   ├── Motion.kt             // appearIn / pressScale / pressScaleCombined / heroGradient 动效工具
+│   ├── WheelPicker.kt        // 仿 iOS 时钟的滚轮选择器（吸附/高亮/渐隐）
+│   ├── EduImportScreen.kt    // 教务 WebView 登录（三态）+ CAS 自动填表 + 抓课表（JS 在 WebScripts）
+│   ├── EduExamScreen.kt      // 同一套登录壳抓考试
+│   ├── TimetableScreen.kt    // 周方格课表、教学周滚轮弹窗、「更多」折叠（导入/同步日历/导出 .ics）
+│   ├── ExamScreen.kt         // 考试入口列表（校内考试 + 等级考试）
+│   ├── NetAuthScreen.kt      // 校园网页面：状态卡、一键认证、认证页 WebView
+│   ├── HotWaterScreen.kt     // 云闪付热水小程序：hw_* 配置读写、分享链接解析
+│   ├── CampusInfoScreen.kt   // 教学周 / 常用网址 / 本机速查
+│   └── PayCode.kt            // 支付宝付款码深链、微信付款码资源
+└── widget/Widgets.kt         // 6 个独立小部件 Provider + PendingIntent 路由
 ```
 
-资源侧：`res/layout/widget_*.xml`（6 套 RemoteViews 布局）、`res/xml/widget_*.xml`（各自 AppWidgetProviderInfo）、`res/drawable/wg_*`（小部件专用形状/图标）、`mipmap-*/ic_launcher*`（AI 生成的学士帽+书本图标，adaptive icon 只用 background 层）。
+资源侧：`res/layout/widget_*.xml`（6 套 RemoteViews 布局）、`res/xml/widget_*.xml`（各自 AppWidgetProviderInfo）、`res/drawable/wg_*`（小部件专用形状/图标）、`mipmap-anydpi-v26/ic_launcher*.xml`（adaptive icon 三层：background / foreground / monochrome 指向 `drawable/ic_launcher_*` 矢量图）、`mipmap-*/ic_launcher*.png`（旧版位图，仅作兜底）。
 
 ---
 
@@ -121,12 +131,14 @@ MainActivity.onCreate
   ├─ quickAction = intent.getStringExtra("do")        ← 快捷方式/小部件带进来的动作
   ├─ pushShortcuts()                                  ← 每次启动/回来都重推一遍
   ├─ registerNetWatch()                               ← 网络变化时后台试自动认证
-  └─ setContent { CampusTheme { CampusApp(quickAction, onQuickActionConsumed) } }
+  ├─ onResume / onNewIntent: refreshTick++             ← 回前台或重新打开就重读数据
+  └─ setContent { CampusTheme { CampusApp(quickAction, refreshTick, onQuickActionConsumed) } }
 
-CampusApp(quickAction)
+CampusApp(quickAction, refreshTick)
   ├─ 整窗渐变背景 appBackgroundBrush()（含状态栏/导航条区域）
   ├─ windowInsetsPadding(WindowInsets.safeDrawing)    ← 内容让开刘海和手势条
-  ├─ LockGate(lock_enabled) { ... }                   ← 可选：先过系统锁屏密码
+  ├─ LaunchedEffect(refreshTick) { CampusWidgets.refreshAll / ReminderCenter.reschedule }
+  ├─ LockGate(lock_enabled) { ... }                   ← 默认 false：先过系统锁屏密码（可选）
   ├─ LaunchedEffect(quickAction) { when(act) { ... } } ← "hot"/"alipay"/"parcel"/"timetable"/"exam"/"netauth"
   └─ when (route) {
         "home"     -> HomeScreen(...)
@@ -134,6 +146,9 @@ CampusApp(quickAction)
         "timetable"-> FeaturePage("课表") { TimetableScreen() }
         "exam"     -> FeaturePage("考试报名") { ExamScreen() }
         "netauth"  -> FeaturePage("校园网") { NetAuthScreen() }
+        "info"     -> FeaturePage("校历与速查") { CampusInfoScreen() }
+        "timetable_login" -> FeaturePage("课表") { TimetableScreen(autoOpenLogin = true) }
+        "exam_login"      -> FeaturePage("考试报名") { ExamScreen(autoOpenLogin = true) }
         "hotconf"  -> FeaturePage("热水小程序") { HotWaterConfigScreen() }
         "wxpay"    -> FeaturePage("微信收款码") { WechatPayScreen() }
      }
@@ -155,17 +170,28 @@ CampusApp(quickAction)
 | `edu_login_mode` | String `cas`/`jw`/`wx` | 教务页 | 上次用的登录方式 |
 | `edu_user` / `edu_pass` | String | 教务页 | 教务账号；密码 XOR+Base64（盐 `campuslife-2026`，`encodePass`/`decodePass`） |
 | `edu_json` | String(JSON array) | `EduStore.save` | 课表：`{t,p,d,s,w:[周次]}` |
+| `edu_updated_at` / `exam_updated_at` / `ics_updated_at` | Long | 各 Store | 上次同步时间（毫秒），首页与课表页显示新鲜度 |
 | `exam_json` | String(JSON array) | `ExamStore` | 校内考试 |
 | `net_user` / `net_pass` | String | 校园网页 | 校园网账号（密码同样编码） |
 | `net_auto` | Boolean | 校园网页 | 是否允许后台自动认证 |
 | `net_gateways` | String | 校园网页 | 使用者自填认证网关，可空；英文/中文逗号/空格/换行分隔，只收 `http(s)://` |
 | `home_quick` | String `a,b,c` | 首页自定义 | 常用卡的 route 顺序 |
 | `home_hidden` | String `a,b` | 首页自定义 | 「一点就走」里被收起来的 route |
-| `lock_enabled` | Boolean | 首页 | 应用锁开关 |
+| `lock_enabled` | Boolean | 首页 | 应用锁开关（v0.45 起默认 false） |
+| `lock_default_v45` | Boolean | `MainActivity` | 一次性迁移标记，避免覆盖用户后续选择 |
 | `hw_share_url` | String | 热水配置页 | 云闪付小程序分享链接 |
 | `hw_appid` / `hw_partner` / `hw_tolink` / `hw_scenario` | String | 热水配置页 | 从分享链接解析出来的三项（+ scenarioId，默认 1006） |
+| `remind_class` / `remind_exam` / `remind_net` | Boolean | 首页提醒卡 | 本地提醒总开关（v0.44 起默认 false；`ensureDefaults` 一次性迁移并清空旧闹钟） |
+| `remind_before_mins` | String(JSON array) | 首页提醒卡 | 课前提示时间多选列表（5/10/15/20/30 分钟，默认 `[]`） |
+| `remind_exam_days` | String(JSON array) | 首页提醒卡 | 考试提示时间多选列表（3/1/0 天，默认 `[]`） |
+| `remind_defaults_v44` | Boolean | `ReminderCenter` | 一次性迁移标记，避免覆盖用户后续选择 |
+| `remind_alarm_ids` | String(JSON array) | `ReminderCenter` | 已排闹钟 requestCode，重排时先全部取消 |
+| `remind_net_notify_at` | Long | `ReminderCenter` | 校园网通知限频时间戳（30 分钟） |
+| `parcel_memos` | String(JSON array) | `ParcelMemoStore` | 手动抄记的取件码/柜号/到期日 |
+| `info_notes` | String(JSON array) | `CampusInfoScreen` | 本机速查备忘 |
+| `semester_weeks` | Int | `CampusInfoScreen` | 学期总周数（默认 20，仅用于教学周进度） |
 
-约定：**新增状态一律加在这里，不引入数据库、不引入 DataStore、不加后端**。JSON 就用 `org.json`，不引 Gson/Moshi。
+约定：**新增状态一律加在这里，不引入数据库、不引入 DataStore、不加后端**。JSON 就用 `org.json`，不引 Gson/Moshi；密码经 `SecretBox`（Keystore AES-GCM，`v2:` 前缀）后再入库。
 
 ---
 
@@ -211,12 +237,12 @@ CampusApp(quickAction)
 ### 7.6 桌面小部件 / 长按快捷方式
 
 - 6 个独立 Provider（热水/取件码/支付宝/微信/课表/考试），每个都有自己的 `widget_*.xml` 布局；点击统一走 `pendingAction(ctx, action, code)` → `ACTION_VIEW` + `MainActivity` + `extra "do"`。
-- `pushShortcuts()`：`ShortcutManagerCompat.setDynamicShortcuts` **整体提交**（不是逐条 add），数量取 `getMaxShortcutCountPerActivity()`（本机 5，MIUI 只展示 4），顺序优先 `home_quick` 里用户选的；`isRateLimitingActive()` 时直接跳过。图标是 `emojiIcon(emoji)` 现场画的透明底位图（108dp×density，HashMap 缓存）。
+- `pushShortcuts()`：`ShortcutManagerCompat.setDynamicShortcuts` **整体提交**（不是逐条 add），数量取 `getMaxShortcutCountPerActivity()`（本机 5，MIUI 只展示 4），顺序优先 `home_quick` 里用户选的；`isRateLimitingActive()` 时直接跳过。图标是 `emojiIcon(emoji)` 现场画的紫色渐变圆角底 + 白细边 + emoji 位图（108dp×density，HashMap 缓存）。
 - `onCreate` / `onNewIntent` / `onResume` 都要重推，否则改完常用顺序后长按菜单不变。
 
 ### 7.7 应用锁
 
-`LockGate(enabled)` 用 `KeyguardManager.createConfirmDeviceCredentialIntent`，回前台（`LifecycleEventObserver` ON_START）重新验证；`lock_enabled` 关闭时直接放行。
+`LockGate(enabled)` 用 `KeyguardManager.createConfirmDeviceCredentialIntent`，回前台（`LifecycleEventObserver` ON_START）重新验证；`lock_enabled` 默认 false 直接放行，`ensureLockDefault()` 首次升 v0.45 时把旧值关掉（之后不覆盖）。
 
 ---
 
@@ -227,6 +253,9 @@ CampusApp(quickAction)
 - 首页顶部 26dp 渐隐遮罩，滚动手感用。
 - 常用卡拖动排序：`QuickEditDialog` 里用 `DragHandle` + `detectDragGestures`，`rowPx = 40.dp.toPx()`，拖动时 `zIndex(1f)` + `graphicsLayer{translationY}`，`to = (from + dragDy/rowPx).roundToInt()` 算落点。**用户明确要拖动把手，不要改回 ↑↓ 按钮。**
 - 文案全中文、口语化，标题短。
+- 动效：`ui/Motion.kt` 提供 `appearIn`（列表错峰淡入上浮）、`pressScale`/`pressScaleCombined`（按压缩放，关掉默认水波纹）、`heroGradient`（7 秒呼吸渐变）；`CampusApp` 用 `AnimatedContent` 做切页转场、语录用 `AnimatedContent` 淡入淡出、提醒卡与「更多」用 `AnimatedVisibility` 展开、StatChip 用 `animateContentSize`。
+- Hero 卡（v0.44）整块可点直达 `timetable`；显示距下一节课、距考试还有多久（`Countdown.until` + `Countdown.examStart`）、校园网状态、课表新鲜度；右上角「↻ 刷新」弹选择框进 `timetable_login` / `exam_login` / 「两个都刷新」。「两个都刷新」靠 `CampusApp.pendingRefresh` 串行：`TimetableScreen` / `ExamScreen` 的 `onLoginFinished(true)` 触发下一段，取消/返回会清掉 `pendingRefresh`；提醒设置与「应用锁」并列在首页底部卡片里。
+- 课表/考试/学期起始/取件码备忘变更后统一走 `DataHooks.afterTimetableChanged` / `afterExamChanged` 重排提醒并刷新小部件，别漏调用；开机/跨天由 `BootReceiver` 兜底。
 
 ---
 
@@ -301,10 +330,12 @@ git grep -I -n -E "6bee7eb|1a654df4|zjhone|que1024A|2615090237|192\.168\.|210\.3
 
 - 第 13 节作息（21:40–22:20）是按 12 节顺延推的，没跟学校真实作息核对。
 - 校园网 native 登录仍报「Radius认证失败」，要抓 `files/portal_submit.txt` 才能补齐参数、去掉内嵌页闪烁。
-- `MainActivity` 里 `WebView.setWebContentsDebuggingEnabled(true)` 仍在正式包里（自用可接受，开源是否收紧未定）。
-- 仓库每发一版多约 9MB 的 APK，可以改成只在 Releases 留包。
 - 「一点就走」整段折叠功能提过但没做（当前只能逐项隐藏）。
 - 热水配置只在「首页点热水澡 / 长按快捷方式 / 小部件」时拦截到配置页；其它入口若新增记得同样加 `hotWaterReady` 判断。
+- v0.43 已完成：WebView 调试按 `BuildConfig.DEBUG` 收紧、公网域名强制 HTTPS、凭据 Keystore 加密、自动认证去抖/单飞/退避、本地提醒、课表导出日历、同步新鲜度、单测、仓库不再放 APK。
+- v0.44 已完成：两个都刷新、Hero 卡片点击直达课表与两处倒计时、提醒提示时间多选列表且默认全关（含一次性关闭旧提醒）。
+- v0.45 已完成：课表「更多」折叠与第 N 周选择列表、提醒卡片点击展开 + 一键取消全部、应用锁默认关闭、重进刷新、鸡汤语录与全套动效、自适应图标三层与快捷方式渐变底。
+- v0.46 已完成：刷新弹窗三项竖排同一列；教学周改为滚轮选择器（新增 `ui/WheelPicker.kt`，LazyColumn + contentPadding + 停止后吸附，含中间高亮条与上下渐隐）。
 
 ---
 

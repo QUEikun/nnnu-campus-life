@@ -1,13 +1,27 @@
 package com.qzc.campuslife.ui
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -15,6 +29,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,9 +48,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +79,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.draw.alpha
@@ -77,18 +96,42 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qzc.campuslife.LockGate
+import com.qzc.campuslife.data.CampusNetAuth
+import com.qzc.campuslife.data.Countdown
+import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.EduStore
 import com.qzc.campuslife.data.ExamStore
+import com.qzc.campuslife.data.IcsParser
 import com.qzc.campuslife.data.IcsStore
+import com.qzc.campuslife.data.ParcelMemoStore
+import com.qzc.campuslife.data.ReminderCenter
+import com.qzc.campuslife.widget.CampusWidgets
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
+import java.util.concurrent.Executors
 
 /** 首页 → 功能页的简单路由 */
 @Composable
-fun CampusApp(quickAction: String? = null, onQuickActionConsumed: () -> Unit = {}) {
+fun CampusApp(
+    quickAction: String? = null,
+    onQuickActionConsumed: () -> Unit = {},
+    refreshTick: Int = 0
+) {
     val ctx = LocalContext.current
     val prefs = remember { IcsStore.prefs(ctx) }
-    var lockEnabled by remember { mutableStateOf(prefs.getBoolean("lock_enabled", true)) }
+    var lockEnabled by remember { mutableStateOf(prefs.getBoolean("lock_enabled", false)) }
+
+    // 每次重新打开 / 回到前台 / 收到新 Intent：重读本地数据、重排提醒、刷新小部件
+    LaunchedEffect(refreshTick) {
+        if (refreshTick <= 0) return@LaunchedEffect
+        runCatching { CampusWidgets.refreshAll(ctx) }
+        runCatching { ReminderCenter.reschedule(ctx) }
+    }
 
     // Android 15 起 targetSdk 35 强制 edge-to-edge，必须自己让开状态栏/挖孔/底部手势条
     // 背景铺满整窗（连状态栏、导航条区域一起），内容再按 safeDrawing 内缩，避免边上一道色差
@@ -97,11 +140,17 @@ fun CampusApp(quickAction: String? = null, onQuickActionConsumed: () -> Unit = {
             LockGate(lockEnabled) {
             var route by rememberSaveable { mutableStateOf("home") }
             var parcelTarget by remember { mutableStateOf<String?>(null) }
-            BackHandler(enabled = route != "home") { route = "home" }
+            /** 「两个都刷新」时，第一项抓完后自动接第二个登录页 */
+            var pendingRefresh by remember { mutableStateOf<String?>(null) }
+            BackHandler(enabled = route != "home") {
+                pendingRefresh = null
+                route = "home"
+            }
 
             // 桌面小部件 / 长按快捷方式带进来的动作，解锁后执行一次
             LaunchedEffect(quickAction) {
                 val act = quickAction ?: return@LaunchedEffect
+                pendingRefresh = null
                 when {
                     act == "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else route = "hotconf"
                     act == "alipay" -> openAlipayPay(ctx)
@@ -112,32 +161,77 @@ fun CampusApp(quickAction: String? = null, onQuickActionConsumed: () -> Unit = {
                         route = "parcel"
                     }
                     act == "timetable" -> route = "timetable"
+                    act == "refresh_timetable" -> route = "timetable_login"
                     act == "exam" -> route = "exam"
+                    act == "refresh_exam" -> route = "exam_login"
                     act == "netauth" -> route = "netauth"
+                    act == "info" -> route = "info"
                 }
                 onQuickActionConsumed()
             }
 
-            when (route) {
+            AnimatedContent(
+                targetState = route,
+                transitionSpec = {
+                    (fadeIn(tween(230)) + slideInVertically(tween(230)) { it / 14 }) togetherWith
+                            fadeOut(tween(150))
+                },
+                label = "routeTransition"
+            ) { target ->
+                when (target) {
                 "home" -> HomeScreen(
                     lockEnabled = lockEnabled,
+                    refreshTick = refreshTick,
                     onLockChange = { on ->
                         lockEnabled = on
                         prefs.edit().putBoolean("lock_enabled", on).apply()
                     },
-                    onOpen = { route = it }
+                    onOpen = { route = it },
+                    onRefreshBoth = {
+                        pendingRefresh = "exam_login"
+                        route = "timetable_login"
+                    }
                 )
                 "parcel" -> FeaturePage("快递取件码", { route = "home" }) {
                     ParcelScreen(autoOpen = parcelTarget) { parcelTarget = null }
                 }
-                "timetable" -> FeaturePage("课表", { route = "home" }) { TimetableScreen() }
-                "exam" -> FeaturePage("考试报名", { route = "home" }) { ExamScreen() }
+                "timetable", "timetable_login" -> FeaturePage("课表", {
+                    pendingRefresh = null
+                    route = "home"
+                }) {
+                    TimetableScreen(
+                        autoOpenLogin = target == "timetable_login",
+                        onLoginFinished = { ok ->
+                            val next = pendingRefresh
+                            pendingRefresh = null
+                            if (ok && next != null) route = next
+                        }
+                    )
+                }
+                "exam", "exam_login" -> FeaturePage("考试报名", {
+                    pendingRefresh = null
+                    route = "home"
+                }) {
+                    ExamScreen(
+                        autoOpenLogin = target == "exam_login",
+                        onLoginFinished = { ok ->
+                            val next = pendingRefresh
+                            pendingRefresh = null
+                            if (ok && next != null) route = next
+                            else if (ok && next == null) {
+                                Toast.makeText(ctx, "考试安排已刷新", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                }
                 "netauth" -> FeaturePage("校园网", { route = "home" }) { NetAuthScreen() }
+                "info" -> FeaturePage("校历与速查", { route = "home" }) { CampusInfoScreen() }
                 "hotconf" -> FeaturePage("热水小程序", { route = "home" }) {
                     HotWaterConfigScreen(onBack = { route = "home" })
                 }
                 "wxpay" -> FeaturePage("微信收款码", { route = "home" }) { WechatPayScreen() }
-                else -> HomeScreen(lockEnabled, {}, { route = it })
+                else -> HomeScreen(lockEnabled, refreshTick, {}, { route = it }, {})
+                }
             }
         }
         }
@@ -176,7 +270,22 @@ private val allFeatures = listOf(
     HomeEntry("netauth", "校园网", "教室 / 图书馆认证", "📶", Color(0xFF2E8BFF), Color(0xFF74B6FF)),
     HomeEntry("hot", "热水澡", "拉起云闪付小程序", "💧", Color(0xFF18A0FB), Color(0xFF67C6FF)),
     HomeEntry("alipay", "支付宝付款码", "直接跳到付款码", "💳", Color(0xFF1677FF), Color(0xFF66A6FF)),
-    HomeEntry("wxpay", "微信收款码", "存一张，点开全屏", "💚", Color(0xFF2FBF4E), Color(0xFF7ADE8F))
+    HomeEntry("wxpay", "微信收款码", "存一张，点开全屏", "💚", Color(0xFF2FBF4E), Color(0xFF7ADE8F)),
+    HomeEntry("info", "校历与速查", "教学周 · 常用网址", "🧭", Color(0xFF6C5CE7), Color(0xFFA29BFE))
+)
+
+/** 大标题旁边轮着显示的小语录，点一下换一条 */
+private val CAMPUS_QUOTES = listOf(
+    "今天也要好好上课呀",
+    "慢慢来，比较快",
+    "把日子过成喜欢的样子",
+    "努力的人运气都不会太差",
+    "别急，花会沿路开",
+    "每一节课都算数",
+    "早八的风也会为你让路",
+    "你正在成为更好的自己",
+    "星光不问赶路人",
+    "好好吃饭，好好上课"
 )
 
 private const val KEY_HOME_QUICK = "home_quick"
@@ -204,20 +313,24 @@ private fun saveHidden(ctx: Context, ids: List<String>) {
     IcsStore.prefs(ctx).edit().putString(KEY_HOME_HIDDEN, ids.joinToString(",")).apply()
 }
 
-/** 首页顶部要显示的几个数：第几周、今天几节课、最近一场考试 */
+/** 首页顶部要显示的几个数：第几周、今天几节课、下一节课、最近一场考试、同步新鲜度 */
 private data class HomeStats(
     val greeting: String,
     val weekLine: String,
     val todayCount: Int,
     val firstClass: String,
+    val nextClass: String,
+    val nextClassCountdown: String,
     val examName: String,
-    val examDays: Long?
+    val examCountdown: String,
+    val syncDays: Long?
 )
 
 private fun homeStats(ctx: Context): HomeStats {
     val prefs = IcsStore.prefs(ctx)
     val today = LocalDate.now()
-    val hour = java.time.LocalTime.now().hour
+    val now = LocalDateTime.now()
+    val hour = now.hour
     val greeting = when {
         hour < 6 -> "夜深了"
         hour < 11 -> "早上好"
@@ -228,46 +341,98 @@ private fun homeStats(ctx: Context): HomeStats {
     val start = runCatching {
         prefs.getString("semester_start", "")?.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
     }.getOrNull()
-    val week = start?.let { java.time.temporal.ChronoUnit.WEEKS.between(it, today).toInt() + 1 }
+    val week = start?.let { ChronoUnit.WEEKS.between(it, today).toInt() + 1 }
     val dayName = when (today.dayOfWeek.value) {
         1 -> "周一"; 2 -> "周二"; 3 -> "周三"; 4 -> "周四"; 5 -> "周五"; 6 -> "周六"; else -> "周日"
     }
     val weekLine = if (week != null && week in 1..30) "第 $week 周 · $dayName" else dayName
 
-    val todays = runCatching {
+    val all = runCatching {
         if (start == null) emptyList()
-        else EduStore.occurrences(ctx, start).filter { it.date == today }
-            .distinctBy { it.title to it.start }
-            .sortedBy { it.start }
+        else IcsParser.parse(IcsStore.loadIcs(ctx), start) + EduStore.occurrences(ctx, start)
     }.getOrDefault(emptyList())
+    val todays = all.filter { it.date == today }
+        .distinctBy { it.title to it.start }
+        .sortedBy { it.start }
     val first = todays.firstOrNull()?.let {
         String.format("%02d:%02d", it.start.hour, it.start.minute) + " " + it.title
     } ?: "今天没课"
 
+    val upcoming = all.filter { it.date.atTime(it.start).isAfter(now) }
+        .minByOrNull { it.date.atTime(it.start) }
+    val nextClassCountdown = upcoming?.let { Countdown.until(now, it.date.atTime(it.start)) } ?: ""
+    val nextClass = upcoming?.let { c ->
+        val dayPrefix = if (c.date != today) {
+            when (c.date.dayOfWeek.value) {
+                1 -> "周一"; 2 -> "周二"; 3 -> "周三"; 4 -> "周四"
+                5 -> "周五"; 6 -> "周六"; else -> "周日"
+            } + " "
+        } else ""
+        val place = c.location.ifBlank { "地点见课表" }
+        "$dayPrefix${"%02d:%02d".format(c.start.hour, c.start.minute)} ${c.title} · $place"
+    } ?: "暂无后续课程"
+
     val exams = ExamStore.load(ctx)
     val next = exams.mapNotNull { e ->
-        val d = runCatching { LocalDate.parse(e.time.take(10)) }.getOrNull()
-        if (d != null && !d.isBefore(today)) d to e.name else null
+        val at = Countdown.examStart(e.time)
+        if (at != null && !at.toLocalDate().isBefore(today)) at to e.name else null
     }.minByOrNull { it.first }
-    val days = next?.let { java.time.temporal.ChronoUnit.DAYS.between(today, it.first) }
+    val examCountdown = next?.let { Countdown.until(now, it.first) } ?: ""
+    val syncDays = DataHooks.daysSince(maxOf(EduStore.lastUpdated(ctx), IcsStore.lastIcsUpdated(ctx)))
 
     return HomeStats(
         greeting = greeting,
         weekLine = weekLine,
         todayCount = todays.size,
         firstClass = first,
+        nextClass = nextClass,
+        nextClassCountdown = nextClassCountdown,
         examName = next?.second ?: "暂无安排",
-        examDays = days
+        examCountdown = examCountdown,
+        syncDays = syncDays
     )
 }
 
 @Composable
-private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, onOpen: (String) -> Unit) {
+private fun HomeScreen(
+    lockEnabled: Boolean,
+    refreshTick: Int,
+    onLockChange: (Boolean) -> Unit,
+    onOpen: (String) -> Unit,
+    onRefreshBoth: () -> Unit
+) {
     val ctx = LocalContext.current
-    val stats = remember { homeStats(ctx) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var stats by remember { mutableStateOf(homeStats(ctx)) }
+    var netOnline by remember { mutableStateOf<Boolean?>(null) }
+    val probeExec = remember { Executors.newSingleThreadExecutor() }
+
+    fun refresh() {
+        stats = homeStats(ctx)
+        probeExec.execute {
+            // 没连 Wi-Fi 时不显示「校园网未认证」，避免移动数据下误报
+            val st = runCatching { CampusNetAuth.probe(ctx) }.getOrNull()
+            netOnline = if (st?.onWifi == true) st.online else null
+        }
+    }
+
+    // 每次重新打开 / 回到前台 / 重进首页，倒计时、课表与考试数据都重算一遍
+    LaunchedEffect(refreshTick) { stats = homeStats(ctx) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            probeExec.shutdownNow()
+        }
+    }
     var quickIds by remember { mutableStateOf(loadQuick(ctx)) }
     var hiddenIds by remember { mutableStateOf(loadHidden(ctx)) }
     var editing by remember { mutableStateOf(false) }
+    var showRefresh by remember { mutableStateOf(false) }
+    var quoteIndex by remember { mutableStateOf(LocalDate.now().dayOfYear % CAMPUS_QUOTES.size) }
     val open: (String) -> Unit = { route ->
         when (route) {
             "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else onOpen("hotconf")
@@ -293,6 +458,40 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
         )
     }
 
+    if (showRefresh) {
+        AlertDialog(
+            onDismissRequest = { showRefresh = false },
+            title = { Text("刷新校内数据") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "复用已保存的教务账号登录一次（验证码需自己输），抓回最新课表或考试安排。" +
+                                "选「两个都刷新」会先刷课表，成功后再接着刷考试。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    // 三个刷新入口统一竖排成一列，不再分散在正文和底部按钮行
+                    OutlinedButton(
+                        onClick = { showRefresh = false; onOpen("timetable_login") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("📚 刷新课表") }
+                    OutlinedButton(
+                        onClick = { showRefresh = false; onOpen("exam_login") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("📝 刷新考试") }
+                    Button(
+                        onClick = { showRefresh = false; onRefreshBoth() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("↻ 两个都刷新") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRefresh = false }) { Text("取消") }
+            }
+        )
+    }
+
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -300,15 +499,36 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
         ) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 16.dp),
+                    Modifier.fillMaxWidth().appearIn(0).padding(top = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            "校园生活",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "校园生活",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("✦", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        AnimatedContent(
+                            targetState = quoteIndex,
+                            transitionSpec = { fadeIn(tween(520)) togetherWith fadeOut(tween(300)) },
+                            label = "quote"
+                        ) { idx ->
+                            Text(
+                                "「${CAMPUS_QUOTES[idx % CAMPUS_QUOTES.size]}」",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { quoteIndex++ }
+                                    .padding(top = 4.dp, end = 8.dp, bottom = 2.dp)
+                            )
+                        }
                         Text(
                             stats.greeting + " · 南宁师范大学",
                             style = MaterialTheme.typography.bodySmall,
@@ -320,11 +540,19 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
                 }
             }
 
-            item { HeroCard(stats) }
+            item {
+                HeroCard(
+                    stats,
+                    netOnline,
+                    onRefresh = { showRefresh = true },
+                    onOpenTimetable = { onOpen("timetable") },
+                    modifier = Modifier.appearIn(70)
+                )
+            }
 
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                    Modifier.fillMaxWidth().appearIn(120).padding(start = 4.dp, end = 4.dp, top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -347,7 +575,7 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
             }
 
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.appearIn(170), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     quick.chunked(2).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             row.forEach { e ->
@@ -368,7 +596,7 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
                 item { SectionLabel("一点就走") }
 
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.appearIn(210), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         rest.forEach { e ->
                             LiteRow(
                                 e,
@@ -380,9 +608,11 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
                 }
             }
 
+            item { ReminderSettingsCard() }
+
             item {
                 Card(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().appearIn(250),
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -416,11 +646,11 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
 
             item {
                 Text(
-                    "v0.41 · 自用单机版",
+                    "v${com.qzc.campuslife.BuildConfig.VERSION_NAME} · 自用单机版",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 22.dp)
+                    modifier = Modifier.fillMaxWidth().appearIn(300).padding(top = 6.dp, bottom = 22.dp)
                 )
             }
         }
@@ -459,47 +689,294 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** 顶部渐变大卡：第几周 + 今天几节课 + 最近一场考试 */
+/** 顶部渐变大卡：点卡片直达课表；显示距下一节课、距考试还有多久 + 校园网状态 + 同步新鲜度 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HeroCard(s: HomeStats) {
+private fun HeroCard(
+    s: HomeStats,
+    netOnline: Boolean?,
+    onRefresh: () -> Unit,
+    onOpenTimetable: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
-            .background(
-                Brush.linearGradient(listOf(Color(0xFF5B4BE0), Color(0xFF8A6BFF), Color(0xFFB36BFF)))
-            )
+            .background(heroGradient())
+            .pressScale(onOpenTimetable)
             .padding(20.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    s.weekLine,
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "今天 ${s.todayCount} 节课 · 首节 ${s.firstClass}",
-                    color = Color.White.copy(alpha = 0.9f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatChip("待考", if (s.examDays != null) "D-${s.examDays}" else "—")
-                    StatChip("今日", "${s.todayCount} 节")
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        s.weekLine,
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        s.nextClass,
+                        color = Color.White.copy(alpha = 0.95f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
                 }
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.20f))
+                        .pressScale(onRefresh)
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Text("↻ 刷新", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StatChip("下一节", s.nextClassCountdown.ifBlank { "—" })
+                StatChip("距考试", s.examCountdown.ifBlank { "—" })
+                StatChip("今日", "${s.todayCount} 节")
+                if (netOnline != null) {
+                    StatChip("校园网", if (netOnline) "已认证" else "未认证")
+                }
+                if (s.syncDays != null && s.syncDays >= 7) {
+                    StatChip("课表", "${s.syncDays} 天前")
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    "最近考试 · ${s.examName}",
+                    "最近考试 · ${s.examName} · 首节 ${s.firstClass}",
                     color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 10.dp)
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "点卡片看课表 ›",
+                    color = Color.White.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** 提醒设置：默认折叠；点卡片展开才显示提示时间，右下角可一键取消全部提醒 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReminderSettingsCard() {
+    val ctx = LocalContext.current
+    val prefs = remember { IcsStore.prefs(ctx) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var classOn by remember { mutableStateOf(prefs.getBoolean(ReminderCenter.KEY_CLASS, false)) }
+    var examOn by remember { mutableStateOf(prefs.getBoolean(ReminderCenter.KEY_EXAM, false)) }
+    var netOn by remember { mutableStateOf(prefs.getBoolean(ReminderCenter.KEY_NET, false)) }
+    var classMins by remember { mutableStateOf(ReminderCenter.selectedMins(ctx)) }
+    var examDays by remember { mutableStateOf(ReminderCenter.selectedExamDays(ctx)) }
+    val arrow by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(220),
+        label = "reminderArrow"
+    )
+
+    /** 一键取消后把界面状态同步回 prefs */
+    fun syncFromPrefs() {
+        classOn = prefs.getBoolean(ReminderCenter.KEY_CLASS, false)
+        examOn = prefs.getBoolean(ReminderCenter.KEY_EXAM, false)
+        netOn = prefs.getBoolean(ReminderCenter.KEY_NET, false)
+        classMins = ReminderCenter.selectedMins(ctx)
+        examDays = ReminderCenter.selectedExamDays(ctx)
+    }
+
+    val activeCount = listOf(classOn, examOn, netOn).count { it }
+    val summary = when {
+        activeCount == 0 -> "已全部关闭 · 点开设置提示时间"
+        else -> buildString {
+            append("已开启 $activeCount 项")
+            if (classOn && classMins.isNotEmpty()) append(" · 课前 ${classMins.joinToString("/")} 分")
+            if (examOn && examDays.isNotEmpty())
+                append(" · 考试 ${examDays.joinToString("/") { if (it == 0L) "当天" else "${it}天" }}")
+        }
+    }
+
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) Toast.makeText(ctx, "没给通知权限，提醒不会弹出", Toast.LENGTH_LONG).show()
+        else ReminderCenter.reschedule(ctx)
+    }
+
+    fun ensurePermissions() {
+        if (!ReminderCenter.hasPermission(ctx)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (!ReminderCenter.canScheduleExact(ctx) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
+
+    @Composable
+    fun switchRow(title: String, desc: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = checked, onCheckedChange = onChecked)
+        }
+    }
+
+    Card(
+        Modifier.fillMaxWidth().appearIn(230),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("提醒", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                Text(
+                    "⌄",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.graphicsLayer { rotationZ = arrow }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(tween(240)) + fadeIn(tween(240)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(180))
+            ) {
+                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Text(
+                        "默认全部关闭；勾几个提示时间就提前几次提醒",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 18.dp, bottom = 4.dp)
+                    )
+                    switchRow("课前提醒", "按下面选的提前时间提醒，课名 + 地点", classOn) { on ->
+                        classOn = on
+                        prefs.edit().putBoolean(ReminderCenter.KEY_CLASS, on).apply()
+                        if (on && classMins.isEmpty()) {
+                            ReminderCenter.toggleMin(ctx, 10)
+                            classMins = ReminderCenter.selectedMins(ctx)
+                        }
+                        if (on) ensurePermissions()
+                        ReminderCenter.reschedule(ctx)
+                    }
+                    Text(
+                        "提示时间（可多选）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 18.dp, top = 2.dp, bottom = 4.dp)
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ReminderCenter.CLASS_LEAD_MINS.forEach { m ->
+                            val selected = m in classMins
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    ReminderCenter.toggleMin(ctx, m)
+                                    classMins = ReminderCenter.selectedMins(ctx)
+                                    if (!selected) ensurePermissions()
+                                },
+                                label = { Text("提前 $m 分钟") }
+                            )
+                        }
+                    }
+                    switchRow("考试提醒", "按下面选的提前时间提醒，含地点", examOn) { on ->
+                        examOn = on
+                        prefs.edit().putBoolean(ReminderCenter.KEY_EXAM, on).apply()
+                        if (on && examDays.isEmpty()) {
+                            ReminderCenter.toggleExamDay(ctx, 1L)
+                            examDays = ReminderCenter.selectedExamDays(ctx)
+                        }
+                        if (on) ensurePermissions()
+                        ReminderCenter.reschedule(ctx)
+                    }
+                    Text(
+                        "提示时间（可多选）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 18.dp, top = 6.dp, bottom = 4.dp)
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ReminderCenter.EXAM_LEAD_DAYS.forEach { d ->
+                            val selected = d in examDays
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    ReminderCenter.toggleExamDay(ctx, d)
+                                    examDays = ReminderCenter.selectedExamDays(ctx)
+                                    if (!selected) ensurePermissions()
+                                },
+                                label = { Text(if (d == 0L) "考试当天" else "提前 $d 天") }
+                            )
+                        }
+                    }
+                    switchRow("校园网未认证", "在教学区连上 Wi-Fi 但认证失败时提醒", netOn) { on ->
+                        netOn = on
+                        prefs.edit().putBoolean(ReminderCenter.KEY_NET, on).apply()
+                        if (on) ensurePermissions()
+                        ReminderCenter.reschedule(ctx)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            val n = ReminderCenter.cancelEverything(ctx)
+                            syncFromPrefs()
+                            Toast.makeText(ctx, "已取消全部提醒${if (n > 0) "（$n 个）" else ""}", Toast.LENGTH_SHORT).show()
+                        }) { Text("✕ 一键取消全部") }
+                    }
+                }
             }
         }
     }
@@ -511,6 +988,7 @@ private fun StatChip(label: String, value: String) {
         Modifier
             .clip(RoundedCornerShape(50))
             .background(Color.White.copy(alpha = 0.20f))
+            .animateContentSize(tween(220))
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -537,7 +1015,7 @@ private fun QuickTile(
         modifier
             .clip(RoundedCornerShape(24.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .pressScaleCombined(onClick, onLongClick)
             .padding(16.dp)
     ) {
         Box(
@@ -568,7 +1046,7 @@ private fun LiteRow(e: HomeEntry, onClick: () -> Unit, onLongClick: () -> Unit =
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .pressScaleCombined(onClick, onLongClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -768,7 +1246,7 @@ private fun FeaturePage(title: String, onBack: () -> Unit, content: @Composable 
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(onClick = onBack),
+                    .pressScale(onBack),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -785,7 +1263,7 @@ private fun FeaturePage(title: String, onBack: () -> Unit, content: @Composable 
                 modifier = Modifier.padding(start = 12.dp)
             )
         }
-        Box(Modifier.weight(1f)) { content() }
+        Box(Modifier.weight(1f).appearIn(40)) { content() }
     }
 }
 
@@ -796,6 +1274,19 @@ private fun WechatPayScreen() {
     val ctx = LocalContext.current
     var version by remember { mutableStateOf(0) }
     val hasImage = remember(version) { WechatPayCode.exists(ctx) }
+
+    // 亮码时临时把屏幕亮度拉满，离开页面恢复原亮度，方便扫码
+    val activity = ctx as? Activity
+    DisposableEffect(activity) {
+        val win = activity?.window
+        val prev = win?.attributes?.screenBrightness
+        if (win != null) win.attributes = win.attributes.apply { screenBrightness = 1.0f }
+        onDispose {
+            if (win != null && prev != null) {
+                win.attributes = win.attributes.apply { screenBrightness = prev }
+            }
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -971,12 +1462,74 @@ private fun ParcelScreen(autoOpen: String? = null, onAutoOpenDone: () -> Unit = 
             }
         }
         item {
+            ParcelMemoCard()
+        }
+        item {
             Text(
                 "说明：取件码、动态身份码只在对应 App 或小程序里生成，本页只负责把你送进去。" +
                         "各家 App 的「取件码」内部深链是不公开的，会随版本变化，所以做成逐个尝试、失败自动回落到首页。",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 8.dp)
             )
+        }
+    }
+}
+
+/** 手动抄录取件码：不抓动态码，只在本机保存并在到期当天提醒 */
+@Composable
+private fun ParcelMemoCard() {
+    val ctx = LocalContext.current
+    var memos by remember { mutableStateOf(ParcelMemoStore.load(ctx)) }
+    var code by remember { mutableStateOf("") }
+    var cabinet by remember { mutableStateOf("") }
+    var expires by remember { mutableStateOf("") }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("手动记一条取件码", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "不抓动态身份码；自己抄下来存本机，填了到期日期会在当天 10:00 提醒一次。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("取件码") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = cabinet, onValueChange = { cabinet = it }, label = { Text("柜号 / 驿站（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = expires, onValueChange = { expires = it }, label = { Text("到期日 2026-12-30（可不填）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Button(onClick = {
+                if (code.isBlank() && cabinet.isBlank()) return@Button
+                val parsed = expires.trim().takeIf { it.isNotBlank() }
+                if (parsed != null && runCatching { LocalDate.parse(parsed) }.getOrNull() == null) {
+                    Toast.makeText(ctx, "到期日格式：2026-12-30", Toast.LENGTH_SHORT).show()
+                    return@Button
+                }
+                ParcelMemoStore.add(ctx, code, cabinet, parsed.orEmpty(), "")
+                memos = ParcelMemoStore.load(ctx)
+                code = ""; cabinet = ""; expires = ""
+                Toast.makeText(ctx, "已记下，只存在本机", Toast.LENGTH_SHORT).show()
+            }) { Text("记下") }
+
+            memos.forEach { m ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            listOfNotNull(m.code.ifBlank { null }, m.cabinet.ifBlank { null }).joinToString(" · ")
+                                .ifBlank { "（未填）" },
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        if (m.expiresOn.isNotBlank()) {
+                            Text("到期 ${m.expiresOn}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    TextButton(onClick = {
+                        ParcelMemoStore.remove(ctx, m.id)
+                        memos = ParcelMemoStore.load(ctx)
+                    }) { Text("删") }
+                }
+            }
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.qzc.campuslife.ui
 
+import com.qzc.campuslife.data.WebScripts
+
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -537,128 +539,5 @@ fun EduExamScreen(onDismiss: () -> Unit, onImported: (List<ExamItem>) -> Unit) {
  * 4. 最后试不带参数的列表页。
  * 表格按列头认列：课程名称 → 名称，考试时间 → 时间，考场/考试地点 → 地点，座位号 → 座位。
  */
-private const val GRAB_EXAM_JS = """
-(function(){
-  function txt(el){ return (el.innerText||'').replace(/\s+/g,' ').trim(); }
-  function norm(s){ return (s||'').replace(/\s/g,''); }
-  function parseTables(root){
-    var out=[];
-    var tables=[].slice.call(root.querySelectorAll('table'));
-    for(var ti=0;ti<tables.length;ti++){
-      var rows=[].slice.call(tables[ti].rows||[]);
-      if(rows.length<2) continue;
-      for(var hi=0;hi<Math.min(4,rows.length);hi++){
-        var head=[].slice.call(rows[hi].cells).map(txt);
-        var joined=norm(head.join('|'));
-        if(!/考试|时间|地点|考场|座位/.test(joined)) continue;
-        var cName=-1,cTime=-1,cPlace=-1,cSeat=-1,cNo=-1,k,h;
-        for(k=0;k<head.length;k++){
-          h=norm(head[k]);
-          if(cName<0 && /^(课程名称|科目名称|考试名称|课程名|科目)$/.test(h)) cName=k;
-          if(cTime<0 && /^(考试时间|考试日期|时间|日期)$/.test(h)) cTime=k;
-          if(cPlace<0 && /^(考场|考试地点|地点|教室)$/.test(h)) cPlace=k;
-          if(cSeat<0 && /^座位号?$/.test(h)) cSeat=k;
-          if(cNo<0 && /^序号$/.test(h)) cNo=k;
-        }
-        for(k=0;k<head.length && cName<0;k++){ if(/课程|科目/.test(norm(head[k]))) cName=k; }
-        for(k=0;k<head.length && cTime<0;k++){ if(/时间|日期/.test(norm(head[k]))) cTime=k; }
-        for(k=0;k<head.length && cPlace<0;k++){ if(/地点|教室|考场/.test(norm(head[k]))) cPlace=k; }
-        if(cTime<0 && cPlace<0) continue;
-        var got=[];
-        for(var ri=hi+1;ri<rows.length;ri++){
-          var cs=[].slice.call(rows[ri].cells).map(txt);
-          var n=cName>=0?(cs[cName]||''):'';
-          if(!n && cNo>=0) n=(cs[cNo+1]||'');
-          var t=cTime>=0?(cs[cTime]||''):'';
-          var p=cPlace>=0?(cs[cPlace]||''):'';
-          var s=cSeat>=0?(cs[cSeat]||''):'';
-          if(!n) continue;
-          if(/^(序号|课程名称|课程编号|课程|科目|未查询到数据)$/.test(norm(n))) continue;
-          if(!t && !p) continue;
-          got.push({n:n,t:t,p:p,s:s});
-          if(got.length>=300) break;
-        }
-        if(got.length) out=out.concat(got);
-        if(out.length) return out;
-      }
-    }
-    return out;
-  }
-  function scanFrames(){
-    var r=[];
-    try{ r=r.concat(parseTables(document)); }catch(e){}
-    var fs=[];
-    try{ fs=[].slice.call(document.querySelectorAll('iframe,frame')); }catch(e){}
-    for(var i=0;i<fs.length;i++){
-      try{
-        var doc=fs[i].contentDocument;
-        if(doc) r=r.concat(parseTables(doc));
-      }catch(e){}
-    }
-    return r;
-  }
-  function finish(items){
-    if(items && items.length){
-      campusBridge.post(JSON.stringify({type:'grabbed',items:items}));
-    }else{
-      campusBridge.post(JSON.stringify({type:'html',html:document.documentElement.outerHTML.slice(0,200000)}));
-    }
-  }
-  function isLogin(t){
-    return t.indexOf('id="loginForm"')>=0 || t.indexOf('id="userAccount"')>=0;
-  }
-  function termOf(doc){
-    try{
-      var el=doc.querySelector('#xnxqid');
-      if(!el) return '';
-      if(el.tagName==='SELECT'){
-        var op=el.options[el.selectedIndex];
-        return (op && op.value) || el.value || '';
-      }
-      return el.value || '';
-    }catch(e){ return ''; }
-  }
-
-  var now=scanFrames();
-  if(now && now.length){ finish(now); return; }
-
-  function get(u){
-    return fetch(u,{credentials:'include'}).then(function(r){ return r.text(); });
-  }
-  function parseHtml(t){
-    var d=document.createElement('div');
-    d.innerHTML=t;
-    return d;
-  }
-
-  var steps=['/jsxsd/xsks/xsksap_query','/jsxsd/xsks/xsksap_list'];
-  var t0=termOf(document);
-  if(t0) steps.unshift('/jsxsd/xsks/xsksap_list?xnxqid='+encodeURIComponent(t0));
-
-  var i=0;
-  function next(){
-    if(i>=steps.length){ finish(scanFrames()); return; }
-    var u=steps[i++];
-    get(u).then(function(t){
-      if(isLogin(t)){ campusBridge.post(JSON.stringify({type:'login',filled:false})); return; }
-      var d=parseHtml(t);
-      var items=parseTables(d);
-      if(items && items.length){ finish(items); return; }
-      if(u.indexOf('xsksap_query')>=0){
-        var v=termOf(d);
-        if(v){
-          get('/jsxsd/xsks/xsksap_list?xnxqid='+encodeURIComponent(v)).then(function(t2){
-            if(isLogin(t2)){ campusBridge.post(JSON.stringify({type:'login',filled:false})); return; }
-            var it2=parseTables(parseHtml(t2));
-            if(it2 && it2.length){ finish(it2); } else { next(); }
-          }).catch(function(){ next(); });
-          return;
-        }
-      }
-      next();
-    }).catch(function(){ next(); });
-  }
-  next();
-})()
-"""
+private const val GRAB_EXAM_JS = WebScripts.GRAB_EXAM_JS
 

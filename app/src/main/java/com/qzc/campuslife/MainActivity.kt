@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,12 +42,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qzc.campuslife.data.CampusNetAuth
+import com.qzc.campuslife.data.ReminderCenter
+import com.qzc.campuslife.data.SecretBox
 import com.qzc.campuslife.ui.CampusApp
+import java.util.concurrent.Executors
+import android.os.Handler
+import android.os.Looper
 
 class MainActivity : ComponentActivity() {
 
     /** 桌面小部件 / 长按快捷方式带进来的动作：hot / alipay / wechat / parcel / timetable */
     private var quickAction by mutableStateOf<String?>(null)
+
+    /** 每次冷启动 / 回前台 / 收到新 Intent 都自增，驱动 Compose 侧重新读一遍本机数据 */
+    private var refreshTick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 白色背景 + 深色图标，否则状态栏的时间和电量在浅色界面上看不见
@@ -62,15 +71,22 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         quickAction = intent?.getStringExtra("do")
+        SecretBox.init(this)
+        ReminderCenter.ensureChannel(this)
+        ReminderCenter.ensureDefaults(this)
+        ensureLockDefault(this)
         pushShortcuts()
         registerNetWatch()
-        // 调试用：允许 PC 通过 chrome://inspect 协议连进 WebView 排查页面问题
-        android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+        // 仅 debug 包允许 chrome://inspect 连进 WebView；公开包不能把教务页面暴露出去
+        if (BuildConfig.DEBUG) {
+            android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+        }
         setContent {
             CampusTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     CampusApp(
                         quickAction = quickAction,
+                        refreshTick = refreshTick,
                         onQuickActionConsumed = { quickAction = null }
                     )
                 }
@@ -100,7 +116,8 @@ class MainActivity : ComponentActivity() {
                 Triple("netauth", "校园网", "📶"),
                 Triple("hot", "热水澡", "💧"),
                 Triple("alipay", "支付宝码", "💳"),
-                Triple("wxpay", "微信码", "💚")
+                Triple("wxpay", "微信码", "💚"),
+                Triple("info", "校历速查", "🧭")
             )
             // 跟首页「常用」保持一致：先按用户自定义顺序，缺的按默认顺序补
             val quick = getSharedPreferences("campus", MODE_PRIVATE)
@@ -129,7 +146,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** emoji 按屏幕密度画成透明底位图，当快捷方式图标（同一 emoji 只画一次） */
+    /** 快捷方式图标：紫色渐变圆角底 + 白色细边 + emoji（同一 emoji 只画一次） */
     private val shortcutIconCache = HashMap<String, android.graphics.Bitmap>()
 
     private fun emojiIcon(emoji: String): android.graphics.Bitmap =
@@ -139,14 +156,28 @@ class MainActivity : ComponentActivity() {
                 size, size, android.graphics.Bitmap.Config.ARGB_8888
             )
             val canvas = android.graphics.Canvas(bmp)
+            val f = size.toFloat()
+            val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(
+                    0f, 0f, f, f,
+                    android.graphics.Color.parseColor("#6D5DF5"),
+                    android.graphics.Color.parseColor("#B36BFF"),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRoundRect(0f, 0f, f, f, f * 0.3f, f * 0.3f, bg)
+            val border = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = f * 0.018f
+                color = android.graphics.Color.argb(70, 255, 255, 255)
+            }
+            canvas.drawRoundRect(f * 0.02f, f * 0.02f, f * 0.98f, f * 0.98f, f * 0.29f, f * 0.29f, border)
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = size * 0.8f
+                textSize = f * 0.56f
                 textAlign = android.graphics.Paint.Align.CENTER
             }
             val fm = paint.fontMetrics
-            canvas.drawText(
-                emoji, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, paint
-            )
+            canvas.drawText(emoji, f / 2f, f / 2f - (fm.ascent + fm.descent) / 2f, paint)
             bmp
         }
 
@@ -154,12 +185,24 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         quickAction = intent.getStringExtra("do")
+        refreshTick++
     }
 
-    /** 改过「常用」顺序后，回到前台就把长按菜单重排一遍 */
+    /** 改过「常用」顺序后，回到前台就把长按菜单重排一遍；同时触发一次数据重读 */
     override fun onResume() {
         super.onResume()
         pushShortcuts()
+        refreshTick++
+    }
+
+    /** v0.45 起应用锁默认关闭：只在首次升级时把旧值关掉，之后不再覆盖用户选择 */
+    private fun ensureLockDefault(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("campus", MODE_PRIVATE)
+        if (prefs.getBoolean("lock_default_v45", false)) return
+        prefs.edit()
+            .putBoolean("lock_enabled", false)
+            .putBoolean("lock_default_v45", true)
+            .apply()
     }
 
     /**
@@ -168,15 +211,29 @@ class MainActivity : ComponentActivity() {
      * 判断逻辑全在 [CampusNetAuth] 里：已联网 / 不是教学区校园网都直接跳过。
      */
     private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
+    private val netHandler = Handler(Looper.getMainLooper())
+    private val authExecutor = Executors.newSingleThreadExecutor()
+    private var pendingAuth: Runnable? = null
 
     private fun registerNetWatch() {
         runCatching {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
             val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                /** 4 秒去抖 + 单线程池：Wi-Fi 抖动/AP 切换时不会并发重放认证 */
                 override fun onAvailable(network: android.net.Network) {
-                    Thread {
-                        runCatching { CampusNetAuth.autoAuthOnce(this@MainActivity) }
-                    }.start()
+                    pendingAuth?.let { netHandler.removeCallbacks(it) }
+                    val task = Runnable {
+                        authExecutor.execute {
+                            runCatching { CampusNetAuth.autoAuthOnce(this@MainActivity) }
+                        }
+                    }
+                    pendingAuth = task
+                    netHandler.postDelayed(task, 4_000L)
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    pendingAuth?.let { netHandler.removeCallbacks(it) }
+                    pendingAuth = null
                 }
             }
             cm.registerDefaultNetworkCallback(cb)
@@ -185,12 +242,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pendingAuth?.let { netHandler.removeCallbacks(it) }
         netCallback?.let { cb ->
             runCatching {
                 (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager)
                     .unregisterNetworkCallback(cb)
             }
         }
+        authExecutor.shutdownNow()
         super.onDestroy()
     }
 }

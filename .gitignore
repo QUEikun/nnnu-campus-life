@@ -15,13 +15,12 @@ local.properties
 *.iml
 .DS_Store
 
-# 产物与签名，不进仓库（apk/ 下是给使用者直接下载的成品包，放行）
+# 产物与签名，不进仓库（成品 APK 只在 Releases 提供，仓库不再吃 9MB 体积）
 *.apk
 *.aab
 *.ap_
 *.jks
 *.keystore
-!apk/*.apk
 
 # 临时
 *.log

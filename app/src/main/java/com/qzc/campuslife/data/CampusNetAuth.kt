@@ -36,7 +36,8 @@ object CampusNetAuth {
         (IcsStore.prefs(ctx).getString(KEY_GATEWAYS, "") ?: "")
             .split(',', '，', ' ', '\n')
             .map { it.trim().trimEnd('/') }
-            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            // 明文 HTTP 只允许私网地址，防止把校园网账号密码发到公网；公网一律要 https
+            .filter { (it.startsWith("https://") || (it.startsWith("http://") && isIntranet(it))) }
             .distinct()
 
     const val KEY_USER = "net_user"
@@ -163,17 +164,14 @@ object CampusNetAuth {
             runCatching { drcomLogin(base, user, pass, ctx) }.getOrNull()?.let { body ->
                 val ok = Regex("\"result\"\\s*:\\s*1").containsMatchIn(body)
                 val msg = Regex("\"msg\"\\s*:\\s*\"([^\"]*)\"").find(body)?.groupValues?.get(1)
-                if (ok && probe(ctx).online) return Result(true, "认证成功，已能上外网")
                 if (!ok && !msg.isNullOrBlank()) lastMsg = msg
             }
-
             // 2) 锐捷 ePortal（多数高校在用）
             runCatching { eportal(base, user, pass, ctx) }
-                .onSuccess { if (probe(ctx).online) return Result(true, "认证成功，已能上外网") }
-
             // 3) 通用表单提交（深澜 / 其它 portal 的登录页大多是一个含密码框的表单）
             runCatching { genericForm(base, user, pass, ctx) }
-                .onSuccess { if (probe(ctx).online) return Result(true, "认证成功，已能上外网") }
+            // 每个候选网关只做一次最终探测，不再每试一种协议就发两次网络请求
+            if (probe(ctx).online) return Result(true, "认证成功，已能上外网")
         }
 
         // 全都不行：把门户源码落盘，便于按它的真实接口适配
@@ -448,19 +446,42 @@ object CampusNetAuth {
 
     /* ---------------- 自动认证 ---------------- */
 
+    private val authInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var nextAllowedAt = 0L
+    @Volatile private var consecutiveFailures = 0
+
     /** 后台线程调用：已联网就什么都不做，没联网且在教学区校园网就静默重放认证 */
     fun autoAuthOnce(ctx: Context): String? {
         val prefs = IcsStore.prefs(ctx)
         if (!prefs.getBoolean(KEY_AUTO, false)) return null
-        if (probe(ctx).online) return null
+        val now = System.currentTimeMillis()
+        if (now < nextAllowedAt) return null          // 失败退避，避免频繁撞门户
+        if (!authInFlight.compareAndSet(false, true)) return null   // 单飞，防并发重放
+        try {
+            if (probe(ctx).online) {
+                consecutiveFailures = 0
+                return null
+            }
+            val gateway = reachableGateway(ctx)
+                ?: discoverPortal(ctx)?.let { origin(it) }
+                ?: return null   // 不是教学区校园网，直接放过
+            val user = prefs.getString(KEY_USER, "") ?: ""
+            val pass = com.qzc.campuslife.ui.decodePass(prefs.getString(KEY_PASS, "") ?: "")
+            if (user.isBlank() || pass.isBlank()) return null
 
-        val gateway = reachableGateway(ctx)
-            ?: discoverPortal(ctx)?.let { origin(it) }
-            ?: return null   // 不是教学区校园网，直接放过
-        val user = prefs.getString(KEY_USER, "") ?: ""
-        val pass = com.qzc.campuslife.ui.decodePass(prefs.getString(KEY_PASS, "") ?: "")
-        if (user.isBlank() || pass.isBlank()) return null
-
-        return login(gateway, user, pass, ctx).message
+            val result = login(gateway, user, pass, ctx)
+            if (result.ok) {
+                consecutiveFailures = 0
+                nextAllowedAt = 0L
+            } else {
+                consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(4)
+                nextAllowedAt = System.currentTimeMillis() +
+                        (60_000L shl (consecutiveFailures - 1))   // 1 / 2 / 4 / 8 / 16 分钟
+                ReminderCenter.notifyNetAuthNeeded(ctx)
+            }
+            return result.message
+        } finally {
+            authInFlight.set(false)
+        }
     }
 }

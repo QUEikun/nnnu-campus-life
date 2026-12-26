@@ -67,9 +67,23 @@ object Bell {
 
     fun blockOfSection(no: Int): Block? = blocksList.firstOrNull { no in it.sections }
 
-    /** 「第1-2节」「第10-12节」「第5节」→ [1,2] / [10,11,12] / [5] */
-    fun sectionNumbers(label: String): List<Int> =
-        Regex("\\d+").findAll(label).mapNotNull { it.value.toIntOrNull() }.toList()
+    /** 「第1-2节」「第10-12节」「第5节」→ [1,2] / [10,11,12] / [5]（区间要展开，不能只取端点） */
+    fun sectionNumbers(label: String): List<Int> {
+        val out = mutableListOf<Int>()
+        val range = Regex("(\\d+)\\s*[-~至]\\s*(\\d+)")
+        var rest = label
+        range.findAll(label).forEach { m ->
+            val a = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val b = m.groupValues[2].toIntOrNull() ?: return@forEach
+            if (a in 1..20 && b in a..20) out += a..b
+            rest = rest.replace(m.value, " ")
+        }
+        Regex("\\d+").findAll(rest).forEach { m ->
+            val n = m.value.toIntOrNull() ?: return@forEach
+            if (n in 1..20) out += n
+        }
+        return out.distinct().sorted()
+    }
 
     /** 节次标签 → 大节；认不出返回 null */
     fun blockOfLabel(label: String): Block? {

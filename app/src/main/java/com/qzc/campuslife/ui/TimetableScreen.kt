@@ -3,23 +3,37 @@ package com.qzc.campuslife.ui
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qzc.campuslife.data.Bell
+import com.qzc.campuslife.data.CalendarExport
+import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.EduFileParser
 import com.qzc.campuslife.data.EduStore
 import com.qzc.campuslife.data.IcsParser
@@ -61,14 +77,40 @@ private const val PAGE_LOGIN = "login"
  * 课表功能 = 「看课表」+「教务登录」两个界面。
  * 平时停在课表页；要抓课表就去登录页，登录成功自动回来并刷新。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TimetableScreen() {
+fun TimetableScreen(
+    autoOpenLogin: Boolean = false,
+    onLoginFinished: (Boolean) -> Unit = {}
+) {
     val ctx = LocalContext.current
     var semesterStart by remember { mutableStateOf(IcsStore.semesterStart(ctx)) }
     var week by remember { mutableIntStateOf(currentWeekOf(semesterStart)) }
     var showStartDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
-    var page by rememberSaveable { mutableStateOf(PAGE_GRID) }
+    var showMore by rememberSaveable { mutableStateOf(false) }
+    var showWeekPicker by remember { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf(if (autoOpenLogin) PAGE_LOGIN else PAGE_GRID) }
+    val calPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[android.Manifest.permission.READ_CALENDAR] == true &&
+                result[android.Manifest.permission.WRITE_CALENDAR] == true
+        if (!granted) {
+            Toast.makeText(ctx, "需要日历读写权限才能同步到系统日历", Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        val n = runCatching { CalendarExport.exportToCalendar(ctx) }.getOrDefault(-1)
+        Toast.makeText(
+            ctx,
+            when {
+                n == -2 -> "课表还是空的，先导入或抓取一次"
+                n <= 0 -> "系统日历不可写或没找到可用日历，可改用「导出 .ics」"
+                else -> "已同步 $n 节课到系统日历，重导会自动覆盖旧课表"
+            },
+            Toast.LENGTH_LONG
+        ).show()
+    }
 
     fun buildAll(start: LocalDate): List<Occurrence> =
         IcsParser.parse(IcsStore.loadIcs(ctx), start) + EduStore.occurrences(ctx, start)
@@ -97,6 +139,7 @@ fun TimetableScreen() {
         if (icsText.contains("BEGIN:VCALENDAR", ignoreCase = true)) {
             IcsStore.saveIcs(ctx, icsText)
             occurrences = buildAll(semesterStart)
+            DataHooks.afterTimetableChanged(ctx)
             Toast.makeText(ctx, "已导入 ${occurrences.size} 节课", Toast.LENGTH_SHORT).show()
             return@rememberLauncherForActivityResult
         }
@@ -106,6 +149,7 @@ fun TimetableScreen() {
                 EduStore.save(ctx, courses)
                 occurrences = buildAll(semesterStart)
                 week = currentWeekOf(semesterStart)
+                DataHooks.afterTimetableChanged(ctx)
                 Toast.makeText(ctx, "已导入 ${courses.size} 门课", Toast.LENGTH_SHORT).show()
             }
             .onFailure { e ->
@@ -120,7 +164,10 @@ fun TimetableScreen() {
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            PageTab("看课表", page == PAGE_GRID, Modifier.weight(1f)) { page = PAGE_GRID }
+            PageTab("看课表", page == PAGE_GRID, Modifier.weight(1f)) {
+                if (page == PAGE_LOGIN) onLoginFinished(false)
+                page = PAGE_GRID
+            }
             PageTab(
                 "教务登录", page == PAGE_LOGIN, Modifier.weight(1f)
             ) { page = PAGE_LOGIN }
@@ -129,13 +176,15 @@ fun TimetableScreen() {
         if (page == PAGE_LOGIN) {
             EduImportScreen(
                 modifier = Modifier.weight(1f),
-                onDismiss = { page = PAGE_GRID },
+                onDismiss = { page = PAGE_GRID; onLoginFinished(false) },
                 onImported = { courses ->
                     EduStore.save(ctx, courses)
                     occurrences = buildAll(semesterStart)
                     week = currentWeekOf(semesterStart)
                     page = PAGE_GRID
-                    Toast.makeText(ctx, "已导入 ${courses.size} 门课，课表已更新", Toast.LENGTH_SHORT).show()
+                    DataHooks.afterTimetableChanged(ctx)
+                    Toast.makeText(ctx, "已导入 ${courses.size} 门课，课表与提醒已更新", Toast.LENGTH_SHORT).show()
+                    onLoginFinished(true)
                 }
             )
             return@Column
@@ -154,17 +203,67 @@ fun TimetableScreen() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(onClick = { if (week > 1) week-- }) { Text("上一周") }
-                Text("第 $week 周", style = MaterialTheme.typography.titleMedium)
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .clickable { showWeekPicker = true }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "第 $week 周 ▾",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
                 OutlinedButton(onClick = { week++ }) { Text("下一周") }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 常用的只留两个，其余收进「更多」，别让课表页顶部堆一排按钮
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedButton(onClick = { week = currentWeekOf(semesterStart) }) { Text("回到本周") }
                 OutlinedButton(onClick = { showStartDialog = true }) { Text("改学期起始") }
-                OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("导入文件") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { showMore = !showMore }) {
+                    Text(if (showMore) "收起 ▲" else "更多 ▼")
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showMore,
+                enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(220)),
+                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(180))
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("导入文件") }
+                    OutlinedButton(onClick = {
+                        calPermLauncher.launch(
+                            arrayOf(
+                                android.Manifest.permission.READ_CALENDAR,
+                                android.Manifest.permission.WRITE_CALENDAR
+                            )
+                        )
+                    }) { Text("同步日历") }
+                    OutlinedButton(onClick = {
+                        val path = runCatching { CalendarExport.saveIcsToDownloads(ctx) }
+                            .getOrDefault("保存失败")
+                        Toast.makeText(ctx, "已导出到 $path", Toast.LENGTH_LONG).show()
+                    }) { Text("导出 .ics") }
+                }
             }
 
             val eduCount = EduStore.load(ctx).size
+            val lastSync = maxOf(EduStore.lastUpdated(ctx), IcsStore.lastIcsUpdated(ctx))
+            val syncDays = DataHooks.daysSince(lastSync)
             val loginUser = IcsStore.prefs(ctx).getString(KEY_USER, "") ?: ""
             val weekCourses = occurrences.filter { it.week == week }
             Row(
@@ -175,7 +274,12 @@ fun TimetableScreen() {
                     if (eduCount == 0 && IcsStore.loadIcs(ctx).isBlank()) {
                         "还没课表数据：去「教务登录」抓一次，或用「导入文件」导入教务导出的表格"
                     } else {
-                        "教务账号 ${loginUser.ifBlank { "未保存" }} · 已存 $eduCount 门课 · 本周 ${weekCourses.size} 节"
+                        val fresh = when (syncDays) {
+                            null -> "从未同步"
+                            0L -> "今天同步"
+                            else -> "$syncDays 天前同步"
+                        }
+                        "教务账号 ${loginUser.ifBlank { "未保存" }} · 已存 $eduCount 门课 · 本周 ${weekCourses.size} 节 · $fresh"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f).padding(top = 6.dp, bottom = 4.dp)
@@ -194,7 +298,7 @@ fun TimetableScreen() {
                 ) {
                     Text("这一周没有课")
                     Text(
-                        "去上面的「教务登录」页抓一次，或者回到「看课表」点「导入文件」",
+                        "去上面的「教务登录」页抓一次，或点「更多 → 导入文件」",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 8.dp)
                     )
@@ -209,6 +313,15 @@ fun TimetableScreen() {
         }
     }
 
+    if (showWeekPicker) {
+        WeekWheelDialog(
+            current = week,
+            thisWeek = currentWeekOf(semesterStart),
+            onDismiss = { showWeekPicker = false },
+            onConfirm = { w -> week = w; showWeekPicker = false }
+        )
+    }
+
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
@@ -218,6 +331,7 @@ fun TimetableScreen() {
                 TextButton(onClick = {
                     EduStore.clear(ctx)
                     occurrences = buildAll(semesterStart)
+                    DataHooks.afterTimetableChanged(ctx)
                     showClearConfirm = false
                     Toast.makeText(ctx, "课表已清空", Toast.LENGTH_SHORT).show()
                 }) { Text("清空") }
@@ -235,6 +349,7 @@ fun TimetableScreen() {
                 IcsStore.saveSemesterStart(ctx, date)
                 occurrences = buildAll(date)
                 week = currentWeekOf(date)
+                DataHooks.afterTimetableChanged(ctx)
                 showStartDialog = false
             }
         )
@@ -403,6 +518,53 @@ private fun timeText(c: Occurrence): String =
     "%02d:%02d–%02d:%02d".format(
         c.start.hour, c.start.minute, c.end.hour, c.end.minute
     )
+
+/** 像苹果时钟选时间那样的滚轮式教学周选择 */
+@Composable
+private fun WeekWheelDialog(
+    current: Int,
+    thisWeek: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    val maxWeek = 25
+    var picked by remember { mutableIntStateOf(current.coerceIn(1, maxWeek)) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择教学周") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "上下滑动，松手自动停在最中间",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                WheelPicker(
+                    labels = (1..maxWeek).map { "第 $it 周" },
+                    initialIndex = picked - 1,
+                    onSelected = { picked = it + 1 },
+                    backgroundColor = AlertDialogDefaults.containerColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "已选第 $picked 周 · 本周是第 $thisWeek 周",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(picked) }) { Text("确定") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onConfirm(thisWeek.coerceIn(1, maxWeek)) }) { Text("回到本周") }
+                TextButton(onClick = onDismiss) { Text("取消") }
+            }
+        }
+    )
+}
 
 @Composable
 private fun SemesterDialog(initial: LocalDate, onDismiss: () -> Unit, onConfirm: (LocalDate) -> Unit) {

@@ -14,6 +14,11 @@ data class ExamItem(
 
 object ExamStore {
     private const val KEY = "exam_json"
+    private const val KEY_UPDATED = "exam_updated_at"
+
+    /** 上次抓取考试安排的时间（毫秒），从未抓取为 0 */
+    fun lastUpdated(ctx: Context): Long =
+        IcsStore.prefs(ctx).getLong(KEY_UPDATED, 0L)
 
     fun load(ctx: Context): List<ExamItem> {
         val raw = IcsStore.prefs(ctx).getString(KEY, "") ?: ""
@@ -37,10 +42,13 @@ object ExamStore {
             o.put("s", e.seat)
             arr.put(o)
         }
-        IcsStore.prefs(ctx).edit().putString(KEY, arr.toString()).apply()
+        IcsStore.prefs(ctx).edit()
+            .putString(KEY, arr.toString())
+            .putLong(KEY_UPDATED, System.currentTimeMillis())
+            .apply()
     }
 
     fun clear(ctx: Context) {
-        IcsStore.prefs(ctx).edit().remove(KEY).apply()
+        IcsStore.prefs(ctx).edit().remove(KEY).remove(KEY_UPDATED).apply()
     }
 }

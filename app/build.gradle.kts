@@ -12,8 +12,8 @@ android {
         applicationId = "com.qzc.campuslife"
         minSdk = 26
         targetSdk = 35
-        versionCode = 42
-        versionName = "0.42"
+        versionCode = 46
+        versionName = "0.46"
     }
 
     buildTypes {
@@ -34,6 +34,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -45,4 +46,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

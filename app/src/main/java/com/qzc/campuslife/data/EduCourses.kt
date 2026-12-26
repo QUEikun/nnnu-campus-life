@@ -53,6 +53,7 @@ data class EduCourse(
 
 object EduStore {
     private const val KEY = "edu_json"
+    private const val KEY_UPDATED = "edu_updated_at"
 
     fun save(ctx: Context, courses: List<EduCourse>) {
         val arr = JSONArray()
@@ -67,8 +68,15 @@ object EduStore {
                 }
             )
         }
-        IcsStore.prefs(ctx).edit().putString(KEY, arr.toString()).apply()
+        IcsStore.prefs(ctx).edit()
+            .putString(KEY, arr.toString())
+            .putLong(KEY_UPDATED, System.currentTimeMillis())
+            .apply()
     }
+
+    /** 上次导入/抓取课表的时间（毫秒），从未导入为 0 */
+    fun lastUpdated(ctx: Context): Long =
+        IcsStore.prefs(ctx).getLong(KEY_UPDATED, 0L)
 
     fun load(ctx: Context): List<EduCourse> {
         val raw = IcsStore.prefs(ctx).getString(KEY, null) ?: return emptyList()
@@ -91,7 +99,7 @@ object EduStore {
     }
 
     fun clear(ctx: Context) {
-        IcsStore.prefs(ctx).edit().remove(KEY).apply()
+        IcsStore.prefs(ctx).edit().remove(KEY).remove(KEY_UPDATED).apply()
     }
 
     /**

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      校园网认证门户在内网且多为 HTTP（应用层还会再校验只放行私网地址），
+      因此全局明文开关仍需保留；这里把本 App 会访问的公网域名全部钉死为强制 HTTPS，
+      避免公共 Wi-Fi 上被降级成 HTTP 明文。 innermost 规则优先于 base-config。
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">edu.cn</domain>
+        <domain includeSubdomains="true">neea.cn</domain>
+        <domain includeSubdomains="true">cltt.org</domain>
+        <domain includeSubdomains="true">cainiao.com</domain>
+        <domain includeSubdomains="true">yangkeduo.com</domain>
+        <domain includeSubdomains="true">jd.com</domain>
+        <domain includeSubdomains="true">alipay.com</domain>
+        <domain includeSubdomains="true">weixin.qq.com</domain>
+        <domain includeSubdomains="true">unionpay.com</domain>
+    </domain-config>
+    <!-- 本校教务 / 统一身份认证目前仍走 HTTP（HTTPS 无响应），必须放行；
+         baidu.com 的 HTTP 探测是校园网「能否上外网」的判据，也不要钉死 HTTPS -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">nnnu.edu.cn</domain>
+    </domain-config>
+</network-security-config>

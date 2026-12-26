@@ -1,5 +1,7 @@
 package com.qzc.campuslife.ui
 
+import com.qzc.campuslife.data.WebScripts
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
@@ -366,56 +368,4 @@ private fun PortalWebView(url: String, user: String, pass: String, autoSubmit: B
 }
 
 /** 填账号密码；(auto=true 时) 顺手点掉页面的登录按钮 —— 让门户自己的 JS 去发请求，兼容各种加密/验证码逻辑 */
-private const val PORTAL_FILL_JS = """
-function(u,p,auto,last){
-  try{
-    var pw = document.querySelector('input[type=password]');
-    if(!pw){
-      if(last && window.portalBridge) window.portalBridge.nofield();
-      return;
-    }
-    var form = pw.form || document;
-    var texts = [].slice.call(form.querySelectorAll('input[type=text],input:not([type])'));
-    function set(el,v){
-      if(!el||!v) return;
-      if(el.dataset && el.dataset.cfFilled==='1') return;
-      el.value=v;
-      if(el.dataset) el.dataset.cfFilled='1';
-      el.dispatchEvent(new Event('input',{bubbles:true}));
-      el.dispatchEvent(new Event('change',{bubbles:true}));
-    }
-    if(texts.length) set(texts[0],u);
-    set(pw,p);
-    window.portalBridge && window.portalBridge.done();
-    if(auto){
-      // 先把门户自己的登录请求记录下来（诊断），再点登录
-      try{
-        if(!window.__cfCap){
-          window.__cfCap = 1;
-          document.addEventListener('submit', function(ev){
-            try{
-              var f = ev.target, o = {t:'submit', action:f.action, method:(f.method||'get').toUpperCase()};
-              [].forEach.call(f.elements||[], function(e){ if(e.name) o[e.name]=e.value; });
-              window.portalBridge && window.portalBridge.log(JSON.stringify(o));
-            }catch(e){}
-          }, true);
-          var ox = XMLHttpRequest.prototype.open;
-          XMLHttpRequest.prototype.open = function(m,u){
-            try{ window.portalBridge && window.portalBridge.log(JSON.stringify({t:'xhr', m:m, u:String(u)})); }catch(e){}
-            return ox.apply(this, arguments);
-          };
-          var os = XMLHttpRequest.prototype.send;
-          XMLHttpRequest.prototype.send = function(b){
-            try{ if(b) window.portalBridge && window.portalBridge.log(JSON.stringify({t:'xhrbody', b:String(b).slice(0,2000)})); }catch(e){}
-            return os.apply(this, arguments);
-          };
-        }
-      }catch(e){}
-      var btn = form.querySelector('input[type=submit],button[type=submit],button');
-      if(btn){ btn.click(); }
-      else if(form.requestSubmit){ form.requestSubmit(); }
-      else { form.submit(); }
-    }
-  }catch(e){}
-}
-"""
+private const val PORTAL_FILL_JS = WebScripts.PORTAL_FILL_JS
