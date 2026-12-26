@@ -323,6 +323,7 @@ git grep -I -n -E "6bee7eb|1a654df4|zjhone|que1024A|2615090237|192\.168\.|210\.3
   3. `POST /repos/.../releases`（`tag_name` = `v<版本>`，`target_commitish=main`），再把同一个 apk 传到 `upload_url?...&name=...`；
   4. 校验：Release 直链 `HEAD` 应为 200 且字节数等于本地 APK。
 - 认证：`git credential-manager github login`（浏览器授权），token 用 `"protocol=https`nhost=github.com`n`n" | git credential fill` 现取，**不要打印、不要落盘**。
+- 本机代理下的坑：`git push` 会报 `schannel: CRYPT_E_NO_REVOCATION_CHECK` 或 `CONNECT tunnel failed 502`；已验证的替代路径是拿现取的 token 走 REST Git Data API（`git/blobs` → `git/trees` 带 `base_tree` → `git/commits` → `PATCH git/refs/heads/main`，删除文件在 tree 里给 `sha: null`），Release 与 APK 附件也走 REST。校验下载直链用 `curl --noproxy '*' -I -L`，本机代理对 `release-assets.githubusercontent.com` 会 502，但直连 302→200 且 `Content-Length` 等于本地 APK。
 
 ---
 
