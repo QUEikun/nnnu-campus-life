@@ -317,7 +317,7 @@ git grep -I -n -E "6bee7eb|1a654df4|zjhone|que1024A|2615090237|192\.168\.|210\.3
 ## 12. 产物与发布
 
 - 本地包：`app/build/outputs/apk/debug/app-debug.apk`；入库副本 `apk/nnnu-campus-life-v<版本>.apk`。
-- 发版流程（GitHub，账号 `dujtrdyrdsfh`，仓库 `nnnu-campus-life`）：
+- 发版流程（GitHub，账号 `QUEikun`（2026-12-26 由 `dujtrdyrdsfh` 改名，旧仓库链接会自动重定向），仓库 `nnnu-campus-life`，地址 https://github.com/QUEikun/nnnu-campus-life）：
   1. 构建 → 复制到 `apk/nnnu-campus-life-v<版本>.apk`，删旧包；
   2. `git commit` + `git push origin main`；
   3. `POST /repos/.../releases`（`tag_name` = `v<版本>`，`target_commitish=main`），再把同一个 apk 传到 `upload_url?...&name=...`；
