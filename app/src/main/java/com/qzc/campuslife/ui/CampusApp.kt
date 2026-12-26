@@ -83,11 +83,6 @@ import com.qzc.campuslife.data.ExamStore
 import com.qzc.campuslife.data.IcsStore
 import java.time.LocalDate
 
-/** 云闪付小程序分享页：点开 → 云闪付打开「南师大热水沐浴」小程序 */
-const val HOT_WATER_URL =
-    "https://base.cup.com.cn/s/wl/WebAPP/helpAgree/page/appletShare/xL3s1I" +
-            "?params=eyJlbmNyeXB0QXBwSWQiOiI2YmVlN2ViMzMyMmQwMDZlIiwidG9MaW5rIjoiaHR0cHMlM0ElMkYlMkZubnNmLnpqaG9uZS5jb20lMkZoNSUyRmluZGV4Lmh0bWwiLCJwYXJ0bmVySWQiOiIxYTY1NGRmNGNjNGE0MWRjOTRlYjVjNDk1NzQ4ZGZiNyJ9"
-
 /** 首页 → 功能页的简单路由 */
 @Composable
 fun CampusApp(quickAction: String? = null, onQuickActionConsumed: () -> Unit = {}) {
@@ -108,7 +103,7 @@ fun CampusApp(quickAction: String? = null, onQuickActionConsumed: () -> Unit = {
             LaunchedEffect(quickAction) {
                 val act = quickAction ?: return@LaunchedEffect
                 when {
-                    act == "hot" -> openHotWater(ctx)
+                    act == "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else route = "hotconf"
                     act == "alipay" -> openAlipayPay(ctx)
                     act == "wechat" || act == "wxpay" -> route = "wxpay"
                     act == "parcel" -> route = "parcel"
@@ -138,6 +133,9 @@ fun CampusApp(quickAction: String? = null, onQuickActionConsumed: () -> Unit = {
                 "timetable" -> FeaturePage("课表", { route = "home" }) { TimetableScreen() }
                 "exam" -> FeaturePage("考试报名", { route = "home" }) { ExamScreen() }
                 "netauth" -> FeaturePage("校园网", { route = "home" }) { NetAuthScreen() }
+                "hotconf" -> FeaturePage("热水小程序", { route = "home" }) {
+                    HotWaterConfigScreen(onBack = { route = "home" })
+                }
                 "wxpay" -> FeaturePage("微信收款码", { route = "home" }) { WechatPayScreen() }
                 else -> HomeScreen(lockEnabled, {}, { route = it })
             }
@@ -272,7 +270,7 @@ private fun HomeScreen(lockEnabled: Boolean, onLockChange: (Boolean) -> Unit, on
     var editing by remember { mutableStateOf(false) }
     val open: (String) -> Unit = { route ->
         when (route) {
-            "hot" -> openHotWater(ctx)
+            "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else onOpen("hotconf")
             "alipay" -> openAlipayPay(ctx)
             else -> onOpen(route)
         }
