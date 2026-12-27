@@ -831,13 +831,6 @@ private fun HeroCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "点数据项查看详情 ›",
-                    color = Color.White.copy(alpha = 0.75f),
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1
-                )
             }
         }
     }
@@ -855,11 +848,6 @@ private fun ReminderSettingsCard() {
     var netOn by remember { mutableStateOf(prefs.getBoolean(ReminderCenter.KEY_NET, false)) }
     var classMins by remember { mutableStateOf(ReminderCenter.selectedMins(ctx)) }
     var examDays by remember { mutableStateOf(ReminderCenter.selectedExamDays(ctx)) }
-    val arrow by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(MotionTiming.duration(220)),
-        label = "reminderArrow"
-    )
     val headerInteraction = remember { MutableInteractionSource() }
     val headerPressed by headerInteraction.collectIsPressedAsState()
     val headerTint by animateFloatAsState(
@@ -984,20 +972,6 @@ private fun ReminderSettingsCard() {
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
-                Text(
-                    "⌄",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = headerTint))
-                        .clickable(
-                            interactionSource = headerInteraction,
-                            indication = null
-                        ) { expanded = !expanded }
-                        .padding(horizontal = 6.dp)
-                        .graphicsLayer { rotationZ = arrow }
-                )
             }
 
             AnimatedVisibility(
