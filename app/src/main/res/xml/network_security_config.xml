@@ -20,6 +20,7 @@
         <domain includeSubdomains="true">alipay.com</domain>
         <domain includeSubdomains="true">weixin.qq.com</domain>
         <domain includeSubdomains="true">unionpay.com</domain>
+        <domain includeSubdomains="true">hitokoto.cn</domain>
     </domain-config>
     <!-- 本校教务 / 统一身份认证目前仍走 HTTP（HTTPS 无响应），必须放行；
          baidu.com 的 HTTP 探测是校园网「能否上外网」的判据，也不要钉死 HTTPS -->

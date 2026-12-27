@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -103,6 +105,8 @@ import com.qzc.campuslife.data.ExamStore
 import com.qzc.campuslife.data.IcsParser
 import com.qzc.campuslife.data.IcsStore
 import com.qzc.campuslife.data.ParcelMemoStore
+import com.qzc.campuslife.data.CampusQuote
+import com.qzc.campuslife.data.QuoteStore
 import com.qzc.campuslife.data.ReminderCenter
 import com.qzc.campuslife.widget.CampusWidgets
 import java.time.LocalDate
@@ -425,7 +429,29 @@ private fun HomeScreen(
     var hiddenIds by remember { mutableStateOf(loadHidden(ctx)) }
     var editing by remember { mutableStateOf(false) }
     var showRefresh by remember { mutableStateOf(false) }
-    var quoteIndex by remember { mutableStateOf(LocalDate.now().dayOfYear % CAMPUS_QUOTES.size) }
+    var quote by remember {
+        mutableStateOf(
+            QuoteStore.cached(ctx) ?: CampusQuote(CAMPUS_QUOTES[LocalDate.now().dayOfYear % CAMPUS_QUOTES.size])
+        )
+    }
+    var quoteLoading by remember { mutableStateOf(false) }
+    fun refreshQuote(force: Boolean) {
+        if (quoteLoading || (!force && !QuoteStore.needsRefresh(ctx))) return
+        quoteLoading = true
+        probeExec.execute {
+            val result = QuoteStore.fetch()
+            Handler(Looper.getMainLooper()).post {
+                if (result != null) {
+                    QuoteStore.save(ctx, result)
+                    quote = result
+                } else if (QuoteStore.cached(ctx) != null) {
+                    quote = QuoteStore.cached(ctx)!!
+                }
+                quoteLoading = false
+            }
+        }
+    }
+    LaunchedEffect(Unit) { refreshQuote(force = false) }
     val open: (String) -> Unit = { route ->
         when (route) {
             "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else onOpen("hotconf")
@@ -506,23 +532,36 @@ private fun HomeScreen(
                             Text("✦", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                         }
                         AnimatedContent(
-                            targetState = quoteIndex,
+                            targetState = quote,
                             transitionSpec = {
                                 fadeIn(tween(360)) togetherWith fadeOut(tween(MotionTiming.pageExit))
                             },
                             label = "quote"
-                        ) { idx ->
-                            Text(
-                                "「${CAMPUS_QUOTES[idx % CAMPUS_QUOTES.size]}」",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { quoteIndex++ }
+                        ) { item ->
+                            Column(
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { refreshQuote(force = true) }
                                     .padding(top = 4.dp, end = 8.dp, bottom = 2.dp)
-                            )
+                            ) {
+                                Text(
+                                    "「${item.text}」",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
+                                if (attribution.isNotBlank()) {
+                                    Text(
+                                        "— $attribution",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                         Text(
                             stats.greeting + " · 南宁师范大学",
@@ -541,6 +580,8 @@ private fun HomeScreen(
                     netOnline,
                     onRefresh = { showRefresh = true },
                     onOpenTimetable = { onOpen("timetable") },
+                    onOpenExam = { onOpen("exam") },
+                    onOpenNetAuth = { onOpen("netauth") },
                     modifier = Modifier.appearIn(70)
                 )
             }
@@ -684,7 +725,7 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** 顶部渐变大卡：点卡片直达课表；显示距下一节课、距考试还有多久 + 校园网状态 + 同步新鲜度 */
+/** 顶部渐变大卡：各数据项独立跳转，空白区域不响应点击。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroCard(
@@ -692,6 +733,8 @@ private fun HeroCard(
     netOnline: Boolean?,
     onRefresh: () -> Unit,
     onOpenTimetable: () -> Unit,
+    onOpenExam: () -> Unit,
+    onOpenNetAuth: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -699,7 +742,6 @@ private fun HeroCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(28.dp))
             .background(heroGradient())
-            .pressScale(onOpenTimetable)
             .padding(20.dp)
     ) {
         Column {
@@ -717,7 +759,10 @@ private fun HeroCard(
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 6.dp)
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .pressScale(onOpenTimetable)
                     )
                 }
                 Box(
@@ -735,12 +780,10 @@ private fun HeroCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StatChip("下一节", s.nextClassCountdown.ifBlank { "—" })
-                StatChip("距考试", s.examCountdown.ifBlank { "—" })
-                StatChip("今日", "${s.todayCount} 节")
-                if (netOnline != null) {
-                    StatChip("校园网", if (netOnline) "已认证" else "未认证")
-                }
+                StatChip("下一节", s.nextClassCountdown.ifBlank { "—" }, onClick = onOpenTimetable)
+                StatChip("距考试", s.examCountdown.ifBlank { "—" }, onClick = onOpenExam)
+                StatChip("今日", "${s.todayCount} 节", onClick = onOpenTimetable)
+                StatChip("校园网", when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" }, onClick = onOpenNetAuth)
                 if (s.syncDays != null && s.syncDays >= 7) {
                     StatChip("课表", "${s.syncDays} 天前")
                 }
@@ -759,7 +802,7 @@ private fun HeroCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "点卡片看课表 ›",
+                    "点数据项查看详情 ›",
                     color = Color.White.copy(alpha = 0.75f),
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1
@@ -769,7 +812,7 @@ private fun HeroCard(
     }
 }
 
-/** 提醒设置：默认折叠；标题左侧提供一键取消全部提醒。 */
+/** 提醒设置：默认折叠；标题右侧提供一键取消全部提醒。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReminderSettingsCard() {
@@ -856,13 +899,6 @@ private fun ReminderSettingsCard() {
                     .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(
-                    onClick = {
-                        val n = ReminderCenter.cancelEverything(ctx)
-                        syncFromPrefs()
-                        Toast.makeText(ctx, "已取消全部提醒${if (n > 0) "（$n 个）" else ""}", Toast.LENGTH_SHORT).show()
-                    }
-                ) { Text("一键取消全部", color = MaterialTheme.colorScheme.error) }
                 Column(
                     Modifier.weight(1f).clickable { expanded = !expanded }
                 ) {
@@ -874,6 +910,13 @@ private fun ReminderSettingsCard() {
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
+                TextButton(
+                    onClick = {
+                        val n = ReminderCenter.cancelEverything(ctx)
+                        syncFromPrefs()
+                        Toast.makeText(ctx, "已取消全部提醒${if (n > 0) "（$n 个）" else ""}", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("一键取消全部", color = MaterialTheme.colorScheme.error) }
                 Text(
                     "⌄",
                     style = MaterialTheme.typography.titleLarge,
@@ -978,11 +1021,12 @@ private fun ReminderSettingsCard() {
 }
 
 @Composable
-private fun StatChip(label: String, value: String) {
+private fun StatChip(label: String, value: String, onClick: (() -> Unit)? = null) {
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
             .background(Color.White.copy(alpha = 0.20f))
+            .then(if (onClick != null) Modifier.pressScale(onClick) else Modifier)
             .animateContentSize(tween(220))
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
