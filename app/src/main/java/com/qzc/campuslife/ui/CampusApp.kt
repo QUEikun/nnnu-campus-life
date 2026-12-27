@@ -14,12 +14,15 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -172,8 +175,15 @@ fun CampusApp(
                 targetState = route,
                 transitionSpec = {
                     (fadeIn(tween(MotionTiming.duration(MotionTiming.pageEnter))) +
-                            slideInVertically(tween(MotionTiming.duration(MotionTiming.pageEnter))) { it / 28 }) togetherWith
-                            fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
+                            slideInVertically(tween(MotionTiming.duration(MotionTiming.pageEnter))) { it / 18 } +
+                            scaleIn(
+                                initialScale = 0.96f,
+                                animationSpec = if (MotionTiming.animationsEnabled())
+                                    spring(dampingRatio = 0.78f, stiffness = 320f)
+                                else tween(0)
+                            )) togetherWith
+                            (fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit))) +
+                                    scaleOut(targetScale = 0.985f, animationSpec = tween(MotionTiming.duration(MotionTiming.pageExit))))
                 },
                 label = "routeTransition"
             ) { target ->

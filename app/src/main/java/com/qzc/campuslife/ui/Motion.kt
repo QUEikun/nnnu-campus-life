@@ -25,14 +25,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import kotlinx.coroutines.delay
 
 /** Shared timings keep screen, card, and touch feedback on the same rhythm. */
 object MotionTiming {
-    const val pageEnter = 290
-    const val pageExit = 205
-    const val itemEnter = 350
-    const val press = 130
-    const val underline = 210
+    const val pageEnter = 330
+    const val pageExit = 230
+    const val itemEnter = 410
+    const val press = 155
 
     /** Android's disabled animator scale is the platform signal for reduced motion. */
     fun animationsEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled()
@@ -45,21 +45,22 @@ object MotionTiming {
 @Composable
 fun Modifier.appearIn(delayMillis: Int = 0): Modifier {
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
+    LaunchedEffect(delayMillis) {
+        if (MotionTiming.animationsEnabled()) delay(MotionTiming.stagger(delayMillis).toLong())
+        shown = true
+    }
     val t by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(
-            MotionTiming.duration(MotionTiming.itemEnter),
-            MotionTiming.stagger(delayMillis),
-            FastOutSlowInEasing
-        ),
+        animationSpec = if (MotionTiming.animationsEnabled()) {
+            spring(dampingRatio = 0.76f, stiffness = 330f)
+        } else tween(0),
         label = "appearIn"
     )
     return this.graphicsLayer {
         alpha = t
-        translationY = (1f - t) * 14f
-        scaleX = 0.99f + 0.01f * t
-        scaleY = 0.99f + 0.01f * t
+        translationY = (1f - t) * 20f
+        scaleX = 0.975f + 0.025f * t
+        scaleY = 0.975f + 0.025f * t
     }
 }
 
@@ -69,10 +70,10 @@ fun Modifier.pressScale(onClick: () -> Unit, enabled: Boolean = true): Modifier 
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(
-        targetValue = if (pressed && MotionTiming.animationsEnabled()) 0.988f else 1f,
+        targetValue = if (pressed && MotionTiming.animationsEnabled()) 0.958f else 1f,
         animationSpec = if (!MotionTiming.animationsEnabled()) tween(0)
-        else if (pressed) tween(MotionTiming.press, easing = FastOutSlowInEasing)
-        else spring(dampingRatio = 0.78f, stiffness = 560f),
+        else if (pressed) spring(dampingRatio = 0.82f, stiffness = 540f)
+        else spring(dampingRatio = 0.58f, stiffness = 360f),
         label = "pressScale"
     )
     return this
@@ -91,10 +92,10 @@ fun Modifier.pressScaleCombined(onClick: () -> Unit, onLongClick: () -> Unit): M
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(
-        targetValue = if (pressed && MotionTiming.animationsEnabled()) 0.99f else 1f,
+        targetValue = if (pressed && MotionTiming.animationsEnabled()) 0.965f else 1f,
         animationSpec = if (!MotionTiming.animationsEnabled()) tween(0)
-        else if (pressed) tween(MotionTiming.press, easing = FastOutSlowInEasing)
-        else spring(dampingRatio = 0.78f, stiffness = 560f),
+        else if (pressed) spring(dampingRatio = 0.82f, stiffness = 540f)
+        else spring(dampingRatio = 0.58f, stiffness = 360f),
         label = "pressScaleCombined"
     )
     return this
@@ -123,8 +124,8 @@ fun heroGradient(): Brush {
         ),
         label = "heroPhase"
     )
-    val a = lerp(Color(0xFF5B50D3), Color(0xFF6258DA), p)
-    val b = lerp(Color(0xFF7569E0), Color(0xFF7F74E4), p)
-    val c = lerp(Color(0xFF7D91D3), Color(0xFF71A1CF), p)
+    val a = lerp(Color(0xFF5944D6), Color(0xFF704FDF), p)
+    val b = lerp(Color(0xFF7656E3), Color(0xFF925DE5), p)
+    val c = lerp(Color(0xFF628BD9), Color(0xFF4CB5A9), p)
     return Brush.linearGradient(listOf(a, b, c))
 }

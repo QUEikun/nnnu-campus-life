@@ -4,8 +4,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -13,13 +13,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.FlingBehavior
-import androidx.compose.foundation.gestures.ScrollScope
-import androidx.compose.foundation.gestures.ScrollableDefaults
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -35,7 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -48,6 +45,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,10 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +73,8 @@ import com.qzc.campuslife.data.IcsStore
 import com.qzc.campuslife.data.Occurrence
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val dayNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 private val dayShort = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -503,18 +502,41 @@ private fun timeText(c: Occurrence): String =
 
 @Composable
 private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
-    val scrollState = rememberScrollState()
-    val density = LocalDensity.current
-    val itemWidth = 40.dp
-    val contentWidth = itemWidth * 25
-    val defaultFling = ScrollableDefaults.flingBehavior()
-    val reducedFling = remember(defaultFling) {
-        object : FlingBehavior {
-            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float =
-                with(defaultFling) {
-                    performFling(initialVelocity * if (MotionTiming.animationsEnabled()) 0.48f else 0f)
-                }
+    val initialCenter = remember(current) { nearestVirtualWeekIndex(current, 1_000_000_000) }
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = initialCenter - 2)
+    val centerIndex by remember(state) {
+        derivedStateOf {
+            val layout = state.layoutInfo
+            val center = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+            layout.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2 - center) }?.index
+                ?: (state.firstVisibleItemIndex + 2)
         }
+    }
+    val snapFling = rememberSnapFlingBehavior(
+        lazyListState = state,
+        snapPosition = SnapPosition.Center
+    )
+    LaunchedEffect(current) {
+        val targetCenter = nearestVirtualWeekIndex(current, centerIndex)
+        val targetFirst = (targetCenter - 2).coerceAtLeast(0)
+        if (targetCenter != centerIndex) {
+            if (MotionTiming.animationsEnabled()) state.animateScrollToItem(targetFirst)
+            else state.scrollToItem(targetFirst)
+        }
+    }
+    LaunchedEffect(state, current) {
+        var wasScrolling = false
+        snapshotFlow { state.isScrollInProgress to centerIndex }
+            .distinctUntilChanged()
+            .collect { (scrolling, index) ->
+                if (scrolling) {
+                    wasScrolling = true
+                } else if (wasScrolling) {
+                    wasScrolling = false
+                    val selectedWeek = index.mod(25) + 1
+                    if (selectedWeek != current) onWeekChange(selectedWeek)
+                }
+            }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(
@@ -525,59 +547,49 @@ private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
             Spacer(Modifier.weight(1f))
             Text("第 $current 周", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val maxScroll = with(density) { (contentWidth - maxWidth).coerceAtLeast(0.dp).roundToPx() }
-            val itemWidthPx = with(density) { itemWidth.roundToPx() }
-            val viewportWidthPx = with(density) { maxWidth.roundToPx() }
-            val targetScroll = ((current - 1) * itemWidthPx - (viewportWidthPx - itemWidthPx) / 2)
-                .coerceIn(0, maxScroll)
-            LaunchedEffect(current, maxWidth) {
-                scrollState.animateScrollTo(
-                    targetScroll,
-                    animationSpec = tween(MotionTiming.duration(230), easing = FastOutSlowInEasing)
+        LazyColumn(
+            state = state,
+            flingBehavior = snapFling,
+            modifier = Modifier.fillMaxWidth().height(220.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            items(Int.MAX_VALUE) { index ->
+                val week = index.mod(25) + 1
+                val distance = abs(index - centerIndex)
+                val selected = distance == 0
+                val alpha = when (distance) { 0 -> 1f; 1 -> 0.72f; else -> 0.42f }
+                val scale by animateFloatAsState(
+                    targetValue = when (distance) { 0 -> 1.08f; 1 -> 0.96f; else -> 0.88f },
+                    animationSpec = if (MotionTiming.animationsEnabled())
+                        spring(dampingRatio = 0.7f, stiffness = 360f)
+                    else tween(0),
+                    label = "weekWheelScale"
                 )
-            }
-            val underlineX by animateDpAsState(
-                targetValue = itemWidth * (current - 1) + 11.dp,
-                animationSpec = tween(MotionTiming.duration(MotionTiming.underline), easing = FastOutSlowInEasing),
-                label = "weekUnderline"
-            )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(scrollState, flingBehavior = reducedFling)
-            ) {
-                Box(Modifier.width(contentWidth).height(46.dp)) {
-                    Row(Modifier.fillMaxSize()) {
-                        repeat(25) { index ->
-                            val number = index + 1
-                            val selected = number == current
-                            Column(
-                                Modifier.width(itemWidth).height(46.dp).clickable { onWeekChange(number) },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    number.toString().padStart(2, '0'),
-                                    style = if (selected) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .offset { IntOffset(with(density) { underlineX.roundToPx() }, with(density) { 40.dp.roundToPx() }) }
-                            .width(18.dp)
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clickable { onWeekChange(week) }
+                        .graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "第 $week 周",
+                        style = if (selected) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
     }
+}
+
+private fun nearestVirtualWeekIndex(week: Int, anchor: Int): Int {
+    val offset = week.coerceIn(1, 25) - 1
+    val lower = anchor - Math.floorMod(anchor - offset, 25)
+    val upper = lower + 25
+    return if (anchor - lower <= upper - anchor) lower else upper
 }
 @Composable
 private fun SemesterDialog(initial: LocalDate, onDismiss: () -> Unit, onConfirm: (LocalDate) -> Unit) {
