@@ -28,6 +28,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -401,6 +403,7 @@ private fun homeStats(ctx: Context): HomeStats {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeScreen(
     lockEnabled: Boolean,
@@ -553,7 +556,11 @@ private fun HomeScreen(
                             Column(
                                 Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { refreshQuote(force = true) }
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.045f))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { refreshQuote(force = true) }
                                     .padding(top = 4.dp, end = 8.dp, bottom = 2.dp)
                             ) {
                                 Text(
@@ -561,7 +568,12 @@ private fun HomeScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    modifier = Modifier.basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        initialDelayMillis = 900,
+                                        repeatDelayMillis = 1800,
+                                        velocity = 22.dp
+                                    )
                                 )
                                 val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
                                 if (attribution.isNotBlank()) {
@@ -570,7 +582,12 @@ private fun HomeScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        modifier = Modifier.basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 1100,
+                                            repeatDelayMillis = 1800,
+                                            velocity = 18.dp
+                                        )
                                     )
                                 }
                             }
