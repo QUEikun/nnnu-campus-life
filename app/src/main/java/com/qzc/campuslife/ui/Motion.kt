@@ -1,12 +1,12 @@
 package com.qzc.campuslife.ui
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -25,37 +25,41 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 
-/**
- * 轻量动效集合：入场淡入上浮、按压缩放、Hero 渐变流光。
- * 全部只用 Compose 基础动画，不引第三方库、不额外占权限。
- */
+/** Shared timings keep screen, card, and touch feedback on the same rhythm. */
+object MotionTiming {
+    const val pageEnter = 240
+    const val pageExit = 170
+    const val itemEnter = 320
+    const val press = 150
+}
 
-/** 列表 / 卡片依次淡入上浮；delayMillis 用来做错峰 */
+/** Lists and cards ease in with a short, restrained lift. */
 @Composable
 fun Modifier.appearIn(delayMillis: Int = 0): Modifier {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     val t by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(420, delayMillis, FastOutSlowInEasing),
+        animationSpec = tween(MotionTiming.itemEnter, delayMillis, FastOutSlowInEasing),
         label = "appearIn"
     )
     return this.graphicsLayer {
         alpha = t
-        translationY = (1f - t) * 42f
-        scaleX = 0.98f + 0.02f * t
-        scaleY = 0.98f + 0.02f * t
+        translationY = (1f - t) * 18f
+        scaleX = 0.985f + 0.015f * t
+        scaleY = 0.985f + 0.015f * t
     }
 }
 
-/** 点击时轻微回弹，松手复原；indication 关掉默认的灰色水波纹，保持卡片干净 */
+/** Soft touch compression with a spring on release; no opaque ripple over the card. */
 @Composable
 fun Modifier.pressScale(onClick: () -> Unit, enabled: Boolean = true): Modifier {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(
-        targetValue = if (pressed) 0.955f else 1f,
-        animationSpec = tween(130, easing = FastOutSlowInEasing),
+        targetValue = if (pressed) 0.975f else 1f,
+        animationSpec = if (pressed) tween(MotionTiming.press, easing = FastOutSlowInEasing)
+        else spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "pressScale"
     )
     return this
@@ -68,15 +72,15 @@ fun Modifier.pressScale(onClick: () -> Unit, enabled: Boolean = true): Modifier 
         )
 }
 
-/** 长按 + 点击并存的卡片按压缩放 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.pressScaleCombined(onClick: () -> Unit, onLongClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val s by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
-        animationSpec = tween(130, easing = FastOutSlowInEasing),
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = if (pressed) tween(MotionTiming.press, easing = FastOutSlowInEasing)
+        else spring(dampingRatio = 0.72f, stiffness = 520f),
         label = "pressScaleCombined"
     )
     return this
@@ -89,7 +93,7 @@ fun Modifier.pressScaleCombined(onClick: () -> Unit, onLongClick: () -> Unit): M
         )
 }
 
-/** Hero 卡缓慢呼吸的三色渐变，7 秒一个来回 */
+/** Low-contrast ambient gradient with a slow, even color drift. */
 @Composable
 fun heroGradient(): Brush {
     val transition = rememberInfiniteTransition(label = "heroGradient")
@@ -97,13 +101,13 @@ fun heroGradient(): Brush {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(7000, easing = LinearEasing),
+            animation = tween(10_000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "heroPhase"
     )
-    val a = lerp(Color(0xFF5B4BE0), Color(0xFF6D5DF5), p)
-    val b = lerp(Color(0xFF8A6BFF), Color(0xFFB36BFF), p)
-    val c = lerp(Color(0xFFB36BFF), Color(0xFF74C7FF), p)
+    val a = lerp(Color(0xFF5849D6), Color(0xFF6657E8), p)
+    val b = lerp(Color(0xFF7360E8), Color(0xFF8970F0), p)
+    val c = lerp(Color(0xFF9075EA), Color(0xFF56B9AE), p)
     return Brush.linearGradient(listOf(a, b, c))
 }

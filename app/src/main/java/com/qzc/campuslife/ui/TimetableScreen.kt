@@ -28,10 +28,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -41,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,7 +92,6 @@ fun TimetableScreen(
     var showStartDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showMore by rememberSaveable { mutableStateOf(false) }
-    var showWeekPicker by remember { mutableStateOf(false) }
     var page by rememberSaveable { mutableStateOf(if (autoOpenLogin) PAGE_LOGIN else PAGE_GRID) }
     val calPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -197,28 +199,7 @@ fun TimetableScreen(
                 modifier = Modifier.padding(top = 4.dp)
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(onClick = { if (week > 1) week-- }) { Text("上一周") }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .clickable { showWeekPicker = true }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "第 $week 周 ▾",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-                OutlinedButton(onClick = { week++ }) { Text("下一周") }
-            }
+            WeekRail(current = week.coerceIn(1, 25), onWeekChange = { week = it })
 
             // 常用的只留两个，其余收进「更多」，别让课表页顶部堆一排按钮
             Row(
@@ -311,15 +292,6 @@ fun TimetableScreen(
                 )
             }
         }
-    }
-
-    if (showWeekPicker) {
-        WeekWheelDialog(
-            current = week,
-            thisWeek = currentWeekOf(semesterStart),
-            onDismiss = { showWeekPicker = false },
-            onConfirm = { w -> week = w; showWeekPicker = false }
-        )
     }
 
     if (showClearConfirm) {
@@ -519,53 +491,53 @@ private fun timeText(c: Occurrence): String =
         c.start.hour, c.start.minute, c.end.hour, c.end.minute
     )
 
-/** 像苹果时钟选时间那样的滚轮式教学周选择 */
 @Composable
-private fun WeekWheelDialog(
-    current: Int,
-    thisWeek: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int) -> Unit
-) {
-    val maxWeek = 25
-    var picked by remember { mutableIntStateOf(current.coerceIn(1, maxWeek)) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("选择教学周") },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    "上下滑动，松手自动停在最中间",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                WheelPicker(
-                    labels = (1..maxWeek).map { "第 $it 周" },
-                    initialIndex = picked - 1,
-                    onSelected = { picked = it + 1 },
-                    backgroundColor = AlertDialogDefaults.containerColor,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    "已选第 $picked 周 · 本周是第 $thisWeek 周",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(picked) }) { Text("确定") }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = { onConfirm(thisWeek.coerceIn(1, maxWeek)) }) { Text("回到本周") }
-                TextButton(onClick = onDismiss) { Text("取消") }
+private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 4).coerceAtLeast(0))
+    LaunchedEffect(current) {
+        state.animateScrollToItem((current - 4).coerceIn(0, 24))
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("教学周", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            Text("第 $current 周", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
+        LazyRow(
+            state = state,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(25) { index ->
+                val number = index + 1
+                val selected = number == current
+                Column(
+                    Modifier.width(40.dp).height(46.dp).clickable { onWeekChange(number) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        number.toString().padStart(2, '0'),
+                        style = if (selected) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (selected) {
+                        Box(
+                            Modifier.padding(top = 3.dp).width(18.dp).height(3.dp)
+                                .clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+                        )
+                    } else {
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
             }
         }
-    )
+    }
 }
-
 @Composable
 private fun SemesterDialog(initial: LocalDate, onDismiss: () -> Unit, onConfirm: (LocalDate) -> Unit) {
     var text by remember { mutableStateOf(initial.toString()) }

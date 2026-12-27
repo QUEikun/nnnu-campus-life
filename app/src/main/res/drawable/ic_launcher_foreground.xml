@@ -1,42 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 自适应图标前景：学士帽 + 打开的书，全部落在中间 66dp 安全区，圆形/方形/水滴裁切都不被切掉 -->
+<!-- Campus building with a calendar tile, composed for the adaptive-icon safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- 帽板 -->
+    <!-- Roof and main campus facade -->
     <path
-        android:pathData="M54,30 L84,46 L54,62 L24,46 Z"
-        android:fillColor="#FFFFFFFF" />
-    <!-- 帽身 -->
-    <path
-        android:pathData="M36,53 L36,64 C36,70 45,75 54,78 C63,75 72,70 72,64 L72,53 L54,64 Z"
-        android:fillColor="#FFFFFFFF" />
-    <!-- 帽顶小月牙（用背景色抠出一点层次） -->
-    <path
-        android:pathData="M50,45 C50,42 58,42 58,45 C58,48 50,48 50,45 Z"
-        android:fillColor="#FF7A63F0" />
-    <!-- 流苏 -->
-    <path
-        android:pathData="M80,48 L80,63"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.4"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M76.8,64 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0"
-        android:fillColor="#FFFFFFFF" />
-    <!-- 打开的书（中间留 3dp 缝） -->
-    <path
-        android:pathData="M52,72 L30,68 L27,82 L50,86 L52,82 Z"
+        android:pathData="M21,42 L54,24 L87,42 L87,47 L21,47 Z"
         android:fillColor="#FFFFFFFF" />
     <path
-        android:pathData="M56,72 L78,68 L81,82 L58,86 L56,82 Z"
+        android:pathData="M27,47 L81,47 L81,76 L27,76 Z"
         android:fillColor="#FFFFFFFF" />
-    <!-- 书脊 -->
+    <!-- Dark openings create architectural detail without relying on tiny strokes. -->
+    <path android:pathData="M34,53 L43,53 L43,62 L34,62 Z M49.5,53 L58.5,53 L58.5,62 L49.5,62 Z M65,53 L74,53 L74,62 L65,62 Z"
+        android:fillColor="#5547D0" />
+    <path android:pathData="M49,65 L59,65 L59,76 L49,76 Z" android:fillColor="#5547D0" />
+    <path android:pathData="M23,76 L85,76 L87,82 L21,82 Z" android:fillColor="#FFFFFFFF" />
+
+    <!-- Calendar card layered over the lower-right corner. -->
     <path
-        android:pathData="M52,72 L56,72 L56,82 L52,82 Z"
-        android:fillColor="#FFFFFFFF"
-        android:fillAlpha="0.85" />
+        android:pathData="M61,58 C61,55.8 62.8,54 65,54 L81,54 C83.2,54 85,55.8 85,58 L85,82 C85,84.2 83.2,86 81,86 L65,86 C62.8,86 61,84.2 61,82 Z"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M61,59 C61,56.2 63.2,54 66,54 L80,54 C82.8,54 85,56.2 85,59 L85,63 L61,63 Z"
+        android:fillColor="#56C8B5" />
+    <path android:pathData="M68,68 L72,68 L72,72 L68,72 Z M77,68 L81,68 L81,72 L77,72 Z M68,76 L72,76 L72,80 L68,80 Z"
+        android:fillColor="#6455D9" />
 </vector>

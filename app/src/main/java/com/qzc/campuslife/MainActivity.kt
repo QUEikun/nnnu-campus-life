@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.graphics.Typeface
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -51,7 +52,7 @@ import android.os.Looper
 
 class MainActivity : ComponentActivity() {
 
-    /** 桌面小部件 / 长按快捷方式带进来的动作：hot / alipay / wechat / parcel / timetable */
+    /** 桌面小部件 / 长按快捷方式带进来的动作：hot / alipay / parcel / timetable */
     private var quickAction by mutableStateOf<String?>(null)
 
     /** 每次冷启动 / 回前台 / 收到新 Intent 都自增，驱动 Compose 侧重新读一遍本机数据 */
@@ -71,6 +72,8 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         quickAction = intent?.getStringExtra("do")
+        // Remove the legacy private QR file from installations upgraded from v0.46.
+        runCatching { java.io.File(filesDir, "wxpay_code.img").delete() }
         SecretBox.init(this)
         ReminderCenter.ensureChannel(this)
         ReminderCenter.ensureDefaults(this)
@@ -99,7 +102,7 @@ class MainActivity : ComponentActivity() {
      * 所有 Android 7.1+ 的桌面都认这套，不依赖某个厂商的定制桌面。
      * - 数量取系统上限（原生 / MIUI 常见 4~5 个），多出来的自动丢掉，不会报错
      * - 每次整体 [setDynamicShortcuts] 提交，旧残留被替换，顺序稳定
-     * - 图标是按屏幕密度渲染的 emoji 位图，各桌面都能显示（静态 xml 里没图标的项
+     * - 图标是按屏幕密度渲染的校园主题位图，各桌面都能显示（静态 xml 里没图标的项
      *   会被 MIUI 之类直接过滤，所以不用静态项）
      * - 系统限流或不支持时静默跳过，下次回到前台再试
      */
@@ -110,14 +113,13 @@ class MainActivity : ComponentActivity() {
                 .getMaxShortcutCountPerActivity(this)
             if (max <= 0) return
             val all = listOf(
-                Triple("parcel", "取件码", "📦"),
-                Triple("timetable", "课表", "🗓"),
-                Triple("exam", "考试安排", "📝"),
-                Triple("netauth", "校园网", "📶"),
-                Triple("hot", "热水澡", "💧"),
-                Triple("alipay", "支付宝码", "💳"),
-                Triple("wxpay", "微信码", "💚"),
-                Triple("info", "校历速查", "🧭")
+                Triple("parcel", "取件码", "取"),
+                Triple("timetable", "课表", "课"),
+                Triple("exam", "考试安排", "考"),
+                Triple("netauth", "校园网", "网"),
+                Triple("hot", "热水澡", "热"),
+                Triple("alipay", "支付宝码", "付"),
+                Triple("info", "校历速查", "历")
             )
             // 跟首页「常用」保持一致：先按用户自定义顺序，缺的按默认顺序补
             val quick = getSharedPreferences("campus", MODE_PRIVATE)
@@ -126,14 +128,14 @@ class MainActivity : ComponentActivity() {
                 ?: emptyList()
             val ordered = quick.mapNotNull { id -> all.firstOrNull { it.first == id } } +
                 all.filter { it.first !in quick }
-            val list = ordered.take(max).mapIndexed { index, (route, title, emoji) ->
+            val list = ordered.take(max).mapIndexed { index, (route, title, glyph) ->
                 androidx.core.content.pm.ShortcutInfoCompat.Builder(this, route)
                     .setShortLabel(title)
                     .setLongLabel(title)
                     .setRank(index)
                     .setIcon(
                         androidx.core.graphics.drawable.IconCompat
-                            .createWithBitmap(emojiIcon(emoji))
+                            .createWithBitmap(shortcutIcon(glyph))
                     )
                     .setIntent(
                         Intent(Intent.ACTION_VIEW)
@@ -142,15 +144,18 @@ class MainActivity : ComponentActivity() {
                     )
                     .build()
             }
+            runCatching {
+                androidx.core.content.pm.ShortcutManagerCompat.removeDynamicShortcuts(this, listOf("wxpay"))
+            }
             androidx.core.content.pm.ShortcutManagerCompat.setDynamicShortcuts(this, list)
         }
     }
 
-    /** 快捷方式图标：紫色渐变圆角底 + 白色细边 + emoji（同一 emoji 只画一次） */
+    /** Shortcut glyphs share the campus palette and calendar tile style. */
     private val shortcutIconCache = HashMap<String, android.graphics.Bitmap>()
 
-    private fun emojiIcon(emoji: String): android.graphics.Bitmap =
-        shortcutIconCache.getOrPut(emoji) {
+    private fun shortcutIcon(glyph: String): android.graphics.Bitmap =
+        shortcutIconCache.getOrPut(glyph) {
             val size = (108 * resources.displayMetrics.density).toInt().coerceAtLeast(144)
             val bmp = android.graphics.Bitmap.createBitmap(
                 size, size, android.graphics.Bitmap.Config.ARGB_8888
@@ -160,24 +165,34 @@ class MainActivity : ComponentActivity() {
             val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 shader = android.graphics.LinearGradient(
                     0f, 0f, f, f,
-                    android.graphics.Color.parseColor("#6D5DF5"),
-                    android.graphics.Color.parseColor("#B36BFF"),
+                    android.graphics.Color.parseColor("#5949D4"),
+                    android.graphics.Color.parseColor("#38AA9C"),
                     android.graphics.Shader.TileMode.CLAMP
                 )
             }
             canvas.drawRoundRect(0f, 0f, f, f, f * 0.3f, f * 0.3f, bg)
+            val tile = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(238, 255, 255, 255)
+            }
+            canvas.drawRoundRect(f * 0.21f, f * 0.15f, f * 0.79f, f * 0.85f, f * 0.10f, f * 0.10f, tile)
+            val accent = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#55C8B6")
+            }
+            canvas.drawRoundRect(f * 0.21f, f * 0.15f, f * 0.79f, f * 0.27f, f * 0.08f, f * 0.08f, accent)
             val border = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                 style = android.graphics.Paint.Style.STROKE
-                strokeWidth = f * 0.018f
-                color = android.graphics.Color.argb(70, 255, 255, 255)
+                strokeWidth = f * 0.015f
+                color = android.graphics.Color.argb(95, 255, 255, 255)
             }
             canvas.drawRoundRect(f * 0.02f, f * 0.02f, f * 0.98f, f * 0.98f, f * 0.29f, f * 0.29f, border)
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = f * 0.56f
+                color = android.graphics.Color.parseColor("#493DB3")
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                textSize = f * 0.35f
                 textAlign = android.graphics.Paint.Align.CENTER
             }
             val fm = paint.fontMetrics
-            canvas.drawText(emoji, f / 2f, f / 2f - (fm.ascent + fm.descent) / 2f, paint)
+            canvas.drawText(glyph, f / 2f, f * 0.59f - (fm.ascent + fm.descent) / 2f, paint)
             bmp
         }
 

@@ -45,7 +45,6 @@ object CampusWidgets {
             HotWaterWidgetProvider::class.java,
             ParcelWidgetProvider::class.java,
             AlipayWidgetProvider::class.java,
-            WechatWidgetProvider::class.java,
             TimetableWidgetProvider::class.java,
             ExamWidgetProvider::class.java
         ).forEach { cls ->
@@ -93,7 +92,7 @@ abstract class PayWidgetBase(
     private val rootId: Int,
     private val scheme: String,
     private val requestCode: Int,
-    /** 非空表示不在外部拉起 App，而是进本 App 的某个页面（微信收款码就是这种） */
+    /** Non-null routes into an app screen instead of launching an external payment URL. */
     private val action: String? = null
 ) : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
@@ -113,12 +112,6 @@ abstract class PayWidgetBase(
 class AlipayWidgetProvider : PayWidgetBase(
     R.layout.widget_alipay, R.id.alipay_root,
     "alipayqr://platformapi/startapp?saId=20000056", 31
-)
-
-/** 微信没有公开的收款码深链，小部件点进来直接显示 App 里存的那张收款码大图 */
-class WechatWidgetProvider : PayWidgetBase(
-    R.layout.widget_wechat, R.id.wechat_root,
-    "", 41, action = "wxpay"
 )
 
 /* ---------------- 5. 课表：靛蓝渐变，今天几节课 4×2 ---------------- */

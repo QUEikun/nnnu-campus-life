@@ -1,12 +1,9 @@
 package com.qzc.campuslife.ui
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,8 +58,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
@@ -154,7 +149,6 @@ fun CampusApp(
                 when {
                     act == "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else route = "hotconf"
                     act == "alipay" -> openAlipayPay(ctx)
-                    act == "wechat" || act == "wxpay" -> route = "wxpay"
                     act == "parcel" -> route = "parcel"
                     act.startsWith("parcel:") -> {
                         parcelTarget = act.removePrefix("parcel:")
@@ -173,8 +167,9 @@ fun CampusApp(
             AnimatedContent(
                 targetState = route,
                 transitionSpec = {
-                    (fadeIn(tween(230)) + slideInVertically(tween(230)) { it / 14 }) togetherWith
-                            fadeOut(tween(150))
+                    (fadeIn(tween(MotionTiming.pageEnter)) +
+                            slideInVertically(tween(MotionTiming.pageEnter)) { it / 20 }) togetherWith
+                            fadeOut(tween(MotionTiming.pageExit))
                 },
                 label = "routeTransition"
             ) { target ->
@@ -229,7 +224,6 @@ fun CampusApp(
                 "hotconf" -> FeaturePage("热水小程序", { route = "home" }) {
                     HotWaterConfigScreen(onBack = { route = "home" })
                 }
-                "wxpay" -> FeaturePage("微信收款码", { route = "home" }) { WechatPayScreen() }
                 else -> HomeScreen(lockEnabled, refreshTick, {}, { route = it }, {})
                 }
             }
@@ -270,7 +264,6 @@ private val allFeatures = listOf(
     HomeEntry("netauth", "校园网", "教室 / 图书馆认证", "📶", Color(0xFF2E8BFF), Color(0xFF74B6FF)),
     HomeEntry("hot", "热水澡", "拉起云闪付小程序", "💧", Color(0xFF18A0FB), Color(0xFF67C6FF)),
     HomeEntry("alipay", "支付宝付款码", "直接跳到付款码", "💳", Color(0xFF1677FF), Color(0xFF66A6FF)),
-    HomeEntry("wxpay", "微信收款码", "存一张，点开全屏", "💚", Color(0xFF2FBF4E), Color(0xFF7ADE8F)),
     HomeEntry("info", "校历与速查", "教学周 · 常用网址", "🧭", Color(0xFF6C5CE7), Color(0xFFA29BFE))
 )
 
@@ -514,7 +507,9 @@ private fun HomeScreen(
                         }
                         AnimatedContent(
                             targetState = quoteIndex,
-                            transitionSpec = { fadeIn(tween(520)) togetherWith fadeOut(tween(300)) },
+                            transitionSpec = {
+                                fadeIn(tween(360)) togetherWith fadeOut(tween(MotionTiming.pageExit))
+                            },
                             label = "quote"
                         ) { idx ->
                             Text(
@@ -774,7 +769,7 @@ private fun HeroCard(
     }
 }
 
-/** 提醒设置：默认折叠；点卡片展开才显示提示时间，右下角可一键取消全部提醒 */
+/** 提醒设置：默认折叠；标题左侧提供一键取消全部提醒。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReminderSettingsCard() {
@@ -858,11 +853,19 @@ private fun ReminderSettingsCard() {
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f)) {
+                TextButton(
+                    onClick = {
+                        val n = ReminderCenter.cancelEverything(ctx)
+                        syncFromPrefs()
+                        Toast.makeText(ctx, "已取消全部提醒${if (n > 0) "（$n 个）" else ""}", Toast.LENGTH_SHORT).show()
+                    }
+                ) { Text("一键取消全部", color = MaterialTheme.colorScheme.error) }
+                Column(
+                    Modifier.weight(1f).clickable { expanded = !expanded }
+                ) {
                     Text("提醒", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                     Text(
                         summary,
@@ -875,7 +878,10 @@ private fun ReminderSettingsCard() {
                     "⌄",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.graphicsLayer { rotationZ = arrow }
+                    modifier = Modifier
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 6.dp)
+                        .graphicsLayer { rotationZ = arrow }
                 )
             }
 
@@ -964,17 +970,6 @@ private fun ReminderSettingsCard() {
                         prefs.edit().putBoolean(ReminderCenter.KEY_NET, on).apply()
                         if (on) ensurePermissions()
                         ReminderCenter.reschedule(ctx)
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = {
-                            val n = ReminderCenter.cancelEverything(ctx)
-                            syncFromPrefs()
-                            Toast.makeText(ctx, "已取消全部提醒${if (n > 0) "（$n 个）" else ""}", Toast.LENGTH_SHORT).show()
-                        }) { Text("✕ 一键取消全部") }
                     }
                 }
             }
@@ -1264,85 +1259,6 @@ private fun FeaturePage(title: String, onBack: () -> Unit, content: @Composable 
             )
         }
         Box(Modifier.weight(1f).appearIn(40)) { content() }
-    }
-}
-
-/* ---------------- 微信收款码（内置图片） ---------------- */
-
-@Composable
-private fun WechatPayScreen() {
-    val ctx = LocalContext.current
-    var version by remember { mutableStateOf(0) }
-    val hasImage = remember(version) { WechatPayCode.exists(ctx) }
-
-    // 亮码时临时把屏幕亮度拉满，离开页面恢复原亮度，方便扫码
-    val activity = ctx as? Activity
-    DisposableEffect(activity) {
-        val win = activity?.window
-        val prev = win?.attributes?.screenBrightness
-        if (win != null) win.attributes = win.attributes.apply { screenBrightness = 1.0f }
-        onDispose {
-            if (win != null && prev != null) {
-                win.attributes = win.attributes.apply { screenBrightness = prev }
-            }
-        }
-    }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            val ok = WechatPayCode.save(ctx, uri)
-            Toast.makeText(ctx, if (ok) "收款码已存好，以后点一下就是大图" else "保存失败", Toast.LENGTH_SHORT).show()
-            version++
-        }
-    }
-
-    Column(
-        Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (hasImage) {
-            val bmp = remember(version) {
-                runCatching { BitmapFactory.decodeFile(WechatPayCode.file(ctx).absolutePath) }.getOrNull()
-            }
-            if (bmp != null) {
-                Card(Modifier.fillMaxWidth()) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "微信收款码",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().padding(12.dp)
-                    )
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { picker.launch("image/*") }) { Text("换一张") }
-                OutlinedButton(onClick = {
-                    WechatPayCode.clear(ctx)
-                    version++
-                }) { Text("删除") }
-                OutlinedButton(onClick = { openWechatApp(ctx) }) { Text("打开微信") }
-            }
-        } else {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("还没存收款码", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "微信没有公开的跳转接口，点了打不开「二维码收款」页。" +
-                                "改成把收款码存在 App 里：在微信里点「我 → 服务 → 收付款 → 二维码收款」," +
-                                "截个图，回来选这张图。以后首页点一下就全屏显示，对方直接扫。",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { picker.launch("image/*") }) { Text("选择收款码图片") }
-                        OutlinedButton(onClick = { openWechatApp(ctx) }) { Text("先去微信截图") }
-                    }
-                }
-            }
-        }
-        Text(
-            "提示：收款码图片只存在 App 私有目录，不进相册、不上传。",
-            style = MaterialTheme.typography.bodySmall
-        )
     }
 }
 
