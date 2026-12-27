@@ -3,6 +3,7 @@ package com.qzc.campuslife.ui
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -10,7 +11,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -502,6 +506,80 @@ private fun timeText(c: Occurrence): String =
 
 @Composable
 private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedButton(
+            onClick = { onWeekChange(if (current == 1) 25 else current - 1) },
+            modifier = Modifier.width(64.dp).height(52.dp),
+            contentPadding = PaddingValues(0.dp)
+        ) { Text("‹", fontSize = 30.sp, lineHeight = 30.sp) }
+        OutlinedButton(
+            onClick = { pickerOpen = true },
+            modifier = Modifier.weight(1f).height(52.dp)
+        ) {
+            AnimatedContent(
+                targetState = current,
+                transitionSpec = {
+                    (fadeIn(tween(MotionTiming.duration(170))) +
+                            slideInVertically(tween(MotionTiming.duration(190))) { it / 3 }) togetherWith
+                            fadeOut(tween(MotionTiming.duration(130)))
+                },
+                label = "weekNumber"
+            ) { week ->
+                Text("第 $week 周", fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("⌄", fontSize = 20.sp)
+        }
+        OutlinedButton(
+            onClick = { onWeekChange(if (current == 25) 1 else current + 1) },
+            modifier = Modifier.width(64.dp).height(52.dp),
+            contentPadding = PaddingValues(0.dp)
+        ) { Text("›", fontSize = 30.sp, lineHeight = 30.sp) }
+    }
+    if (pickerOpen) {
+        WeekPickerDialog(
+            initialWeek = current,
+            onDismiss = { pickerOpen = false },
+            onConfirm = { selected ->
+                onWeekChange(selected)
+                pickerOpen = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun WeekPickerDialog(
+    initialWeek: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var selectedWeek by remember(initialWeek) { mutableIntStateOf(initialWeek) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择教学周") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "上下滚动，停在中间选择周次",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                WeekWheelPicker(selectedWeek) { selectedWeek = it }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(selectedWeek) }) { Text("确定") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun WeekWheelPicker(current: Int, onWeekChange: (Int) -> Unit) {
     val initialCenter = remember(current) { nearestVirtualWeekIndex(current, 1_000_000_000) }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = initialCenter - 2)
     val centerIndex by remember(state) {
@@ -538,50 +616,40 @@ private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
                 }
             }
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("教学周", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.weight(1f))
-            Text("第 $current 周", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-        }
-        LazyColumn(
-            state = state,
-            flingBehavior = snapFling,
-            modifier = Modifier.fillMaxWidth().height(220.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            items(Int.MAX_VALUE) { index ->
-                val week = index.mod(25) + 1
-                val distance = abs(index - centerIndex)
-                val selected = distance == 0
-                val alpha = when (distance) { 0 -> 1f; 1 -> 0.72f; else -> 0.42f }
-                val scale by animateFloatAsState(
-                    targetValue = when (distance) { 0 -> 1.08f; 1 -> 0.96f; else -> 0.88f },
-                    animationSpec = if (MotionTiming.animationsEnabled())
-                        spring(dampingRatio = 0.7f, stiffness = 360f)
-                    else tween(0),
-                    label = "weekWheelScale"
+    LazyColumn(
+        state = state,
+        flingBehavior = snapFling,
+        modifier = Modifier.fillMaxWidth().height(220.dp).padding(top = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        items(Int.MAX_VALUE) { index ->
+            val week = index.mod(25) + 1
+            val distance = abs(index - centerIndex)
+            val selected = distance == 0
+            val alpha = when (distance) { 0 -> 1f; 1 -> 0.72f; else -> 0.42f }
+            val scale by animateFloatAsState(
+                targetValue = when (distance) { 0 -> 1.08f; 1 -> 0.96f; else -> 0.88f },
+                animationSpec = if (MotionTiming.animationsEnabled())
+                    spring(dampingRatio = 0.7f, stiffness = 360f)
+                else tween(0),
+                label = "weekWheelScale"
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clickable { onWeekChange(week) }
+                    .graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "第 $week 周",
+                    style = if (selected) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clickable { onWeekChange(week) }
-                        .graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        "第 $week 周",
-                        style = if (selected) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
-        }
     }
 }
 
