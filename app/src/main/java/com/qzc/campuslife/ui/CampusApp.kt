@@ -57,6 +57,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +92,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlin.math.roundToInt
@@ -858,6 +860,20 @@ private fun ReminderSettingsCard() {
         animationSpec = tween(MotionTiming.duration(220)),
         label = "reminderArrow"
     )
+    val headerInteraction = remember { MutableInteractionSource() }
+    val headerPressed by headerInteraction.collectIsPressedAsState()
+    val headerTint by animateFloatAsState(
+        targetValue = if (headerPressed) 0.085f else 0.025f,
+        animationSpec = tween(MotionTiming.duration(120)),
+        label = "reminderHeaderPress"
+    )
+    val cancelInteraction = remember { MutableInteractionSource() }
+    val cancelPressed by cancelInteraction.collectIsPressedAsState()
+    val cancelTint by animateFloatAsState(
+        targetValue = if (cancelPressed) 0.14f else 0.07f,
+        animationSpec = tween(MotionTiming.duration(120)),
+        label = "cancelReminderPress"
+    )
 
     /** 一键取消后把界面状态同步回 prefs */
     fun syncFromPrefs() {
@@ -929,7 +945,15 @@ private fun ReminderSettingsCard() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
-                    Modifier.weight(1f).clickable { expanded = !expanded }
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = headerTint))
+                        .clickable(
+                            interactionSource = headerInteraction,
+                            indication = null
+                        ) { expanded = !expanded }
+                        .padding(vertical = 4.dp)
                 ) {
                     Text("提醒", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                     Text(
@@ -939,24 +963,38 @@ private fun ReminderSettingsCard() {
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
-                TextButton(
-                    onClick = {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.error.copy(alpha = cancelTint))
+                        .clickable(
+                            interactionSource = cancelInteraction,
+                            indication = null,
+                            role = Role.Button
+                        ) {
                         val n = ReminderCenter.cancelEverything(ctx)
                         syncFromPrefs()
                         Toast.makeText(ctx, "已取消全部提醒${if (n > 0) "（$n 个）" else ""}", Toast.LENGTH_SHORT).show()
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.textButtonColors(
-                        containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.07f),
-                        contentColor = MaterialTheme.colorScheme.error
+                    }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        "一键取消全部",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelLarge
                     )
-                ) { Text("一键取消全部") }
+                }
                 Text(
                     "⌄",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .clickable { expanded = !expanded }
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = headerTint))
+                        .clickable(
+                            interactionSource = headerInteraction,
+                            indication = null
+                        ) { expanded = !expanded }
                         .padding(horizontal = 6.dp)
                         .graphicsLayer { rotationZ = arrow }
                 )
