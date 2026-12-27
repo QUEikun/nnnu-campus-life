@@ -12,8 +12,8 @@ android {
         applicationId = "com.qzc.campuslife"
         minSdk = 26
         targetSdk = 35
-        versionCode = 46
-        versionName = "0.46"
+        versionCode = 48
+        versionName = "0.48"
     }
 
     buildTypes {
@@ -50,3 +50,4 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
