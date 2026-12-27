@@ -8,8 +8,7 @@
 
 ## 直接装 APK（不动源码）
 
-右侧 **Releases** 目前可下载 v0.46 APK（debug 签名，Android 8.0+ / minSdk 26）。v0.59 源码已更新；新 APK 尚未作为 Release 附件上传。
-仓库本身不再放 APK，避免每发一版多 9MB。
+仓库提供 v0.59 APK（debug 签名，Android 8.0+ / minSdk 26）：[下载 nnnu-campus-life-v0.59.apk](downloads/nnnu-campus-life-v0.59.apk)。
 
 装法：手机点开下载好的 apk → 允许「安装未知应用」→ 安装。覆盖安装会保留原有课表和设置（同一个包名），v0.43 会把旧格式保存的密码自动迁移成 Keystore 加密格式。debug 签名和 Play 上你见过的包不同，属正常。
 
