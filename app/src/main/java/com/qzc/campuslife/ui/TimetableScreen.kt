@@ -514,9 +514,9 @@ private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
     ) {
         OutlinedButton(
             onClick = { onWeekChange(if (current == 1) 25 else current - 1) },
-            modifier = Modifier.width(64.dp).height(52.dp),
-            contentPadding = PaddingValues(0.dp)
-        ) { Text("‹", fontSize = 30.sp, lineHeight = 30.sp) }
+            modifier = Modifier.width(88.dp).height(52.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp)
+        ) { Text("上一周", fontSize = 14.sp, maxLines = 1) }
         OutlinedButton(
             onClick = { pickerOpen = true },
             modifier = Modifier.weight(1f).height(52.dp)
@@ -532,14 +532,12 @@ private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
             ) { week ->
                 Text("第 $week 周", fontWeight = FontWeight.SemiBold)
             }
-            Spacer(Modifier.width(8.dp))
-            Text("⌄", fontSize = 20.sp)
         }
         OutlinedButton(
             onClick = { onWeekChange(if (current == 25) 1 else current + 1) },
-            modifier = Modifier.width(64.dp).height(52.dp),
-            contentPadding = PaddingValues(0.dp)
-        ) { Text("›", fontSize = 30.sp, lineHeight = 30.sp) }
+            modifier = Modifier.width(88.dp).height(52.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp)
+        ) { Text("下一周", fontSize = 14.sp, maxLines = 1) }
     }
     if (pickerOpen) {
         WeekPickerDialog(

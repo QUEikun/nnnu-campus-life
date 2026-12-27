@@ -45,6 +45,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -926,8 +927,13 @@ private fun ReminderSettingsCard() {
                         val n = ReminderCenter.cancelEverything(ctx)
                         syncFromPrefs()
                         Toast.makeText(ctx, "已取消全部提醒${if (n > 0) "（$n 个）" else ""}", Toast.LENGTH_SHORT).show()
-                    }
-                ) { Text("一键取消全部", color = MaterialTheme.colorScheme.error) }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.07f),
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) { Text("一键取消全部") }
                 Text(
                     "⌄",
                     style = MaterialTheme.typography.titleLarge,
