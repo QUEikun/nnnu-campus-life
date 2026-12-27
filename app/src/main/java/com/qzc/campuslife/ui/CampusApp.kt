@@ -171,9 +171,9 @@ fun CampusApp(
             AnimatedContent(
                 targetState = route,
                 transitionSpec = {
-                    (fadeIn(tween(MotionTiming.pageEnter)) +
-                            slideInVertically(tween(MotionTiming.pageEnter)) { it / 20 }) togetherWith
-                            fadeOut(tween(MotionTiming.pageExit))
+                    (fadeIn(tween(MotionTiming.duration(MotionTiming.pageEnter))) +
+                            slideInVertically(tween(MotionTiming.duration(MotionTiming.pageEnter))) { it / 28 }) togetherWith
+                            fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
                 },
                 label = "routeTransition"
             ) { target ->
@@ -534,7 +534,8 @@ private fun HomeScreen(
                         AnimatedContent(
                             targetState = quote,
                             transitionSpec = {
-                                fadeIn(tween(360)) togetherWith fadeOut(tween(MotionTiming.pageExit))
+                                fadeIn(tween(MotionTiming.duration(300))) togetherWith
+                                        fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
                             },
                             label = "quote"
                         ) { item ->
@@ -826,7 +827,7 @@ private fun ReminderSettingsCard() {
     var examDays by remember { mutableStateOf(ReminderCenter.selectedExamDays(ctx)) }
     val arrow by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(220),
+        animationSpec = tween(MotionTiming.duration(220)),
         label = "reminderArrow"
     )
 
@@ -930,8 +931,10 @@ private fun ReminderSettingsCard() {
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically(tween(240)) + fadeIn(tween(240)),
-                exit = shrinkVertically(tween(180)) + fadeOut(tween(180))
+                enter = expandVertically(tween(MotionTiming.duration(250))) +
+                        fadeIn(tween(MotionTiming.duration(250))),
+                exit = shrinkVertically(tween(MotionTiming.duration(185))) +
+                        fadeOut(tween(MotionTiming.duration(185)))
             ) {
                 Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                     Text(
@@ -1027,7 +1030,7 @@ private fun StatChip(label: String, value: String, onClick: (() -> Unit)? = null
             .clip(RoundedCornerShape(50))
             .background(Color.White.copy(alpha = 0.20f))
             .then(if (onClick != null) Modifier.pressScale(onClick) else Modifier)
-            .animateContentSize(tween(220))
+            .animateContentSize(tween(MotionTiming.duration(210)))
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
