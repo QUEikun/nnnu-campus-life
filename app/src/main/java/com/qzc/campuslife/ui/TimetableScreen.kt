@@ -110,6 +110,7 @@ fun TimetableScreen(
         val granted = result[android.Manifest.permission.READ_CALENDAR] == true &&
                 result[android.Manifest.permission.WRITE_CALENDAR] == true
         if (!granted) {
+            ctx.feedback(Touch.Error)
             Toast.makeText(ctx, "需要日历读写权限才能同步到系统日历", Toast.LENGTH_LONG).show()
             return@rememberLauncherForActivityResult
         }
@@ -210,7 +211,7 @@ fun TimetableScreen(
                 modifier = Modifier.padding(top = 4.dp)
             )
 
-            WeekRail(current = week.coerceIn(1, 25), onWeekChange = { week = it })
+            WeekRail(current = week.coerceIn(1, 25), onWeekChange = { if (week != it) ctx.feedback(Touch.Select); week = it })
 
             // 常用的只留两个，其余收进「更多」，别让课表页顶部堆一排按钮
             Row(
@@ -343,10 +344,12 @@ fun TimetableScreen(
 
 @Composable
 private fun PageTab(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    val pick = { ctx.feedback(Touch.Select); onClick() }
     if (selected) {
-        Button(onClick = onClick, modifier = modifier) { Text(text) }
+        Button(onClick = pick, modifier = modifier) { Text(text) }
     } else {
-        OutlinedButton(onClick = onClick, modifier = modifier) { Text(text) }
+        OutlinedButton(onClick = pick, modifier = modifier) { Text(text) }
     }
 }
 
@@ -368,8 +371,8 @@ private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier:
     val byCell = weekCourses.groupBy { it.date.dayOfWeek.value to Bell.blockOfLabel(it.sectionLabel)?.no }
     val today = LocalDate.now()
 
-    Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+    Column(modifier.glass()) {
+        Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 6.dp)) {
             Box(Modifier.width(42.dp))
             for (d in 1..7) {
                 val date = monday.plusDays((d - 1).toLong())
@@ -422,7 +425,7 @@ private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier:
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .padding(1.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(
                                     if (list.isEmpty()) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                                     else MaterialTheme.colorScheme.primaryContainer
@@ -557,6 +560,7 @@ private fun WeekPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit
 ) {
+    val ctx = LocalContext.current
     var selectedWeek by remember(initialWeek) { mutableIntStateOf(initialWeek) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -568,7 +572,7 @@ private fun WeekPickerDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                WeekWheelPicker(selectedWeek) { selectedWeek = it }
+                WeekWheelPicker(selectedWeek) { if (selectedWeek != it) ctx.feedback(Touch.Select); selectedWeek = it }
             }
         },
         confirmButton = { TextButton(onClick = { onConfirm(selectedWeek) }) { Text("确定") } },
@@ -683,3 +687,5 @@ private fun currentWeekOf(start: LocalDate): Int {
     val days = ChronoUnit.DAYS.between(start, LocalDate.now())
     return (days / 7).toInt() + 1
 }
+
+

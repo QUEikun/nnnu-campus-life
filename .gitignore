@@ -1,0 +1,28 @@
+# Gradle / build
+.gradle/
+build/
+app/build/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 本机配置（含 SDK 绝对路径）
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# 产物与签名，不进仓库（成品 APK 只在 Releases 提供，仓库不再吃 9MB 体积）
+*.apk
+*.aab
+*.ap_
+*.jks
+*.keystore
+
+# 临时
+*.log
+*.hprof
+*.zip

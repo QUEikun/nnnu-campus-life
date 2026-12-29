@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 小部件里的按钮：RemoteViews 对 Button 的样式支持不稳，统一用 TextView + 圆角背景 -->
+    <style name="CampusWidgetBtn">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">3dp</item>
+        <item name="android:layout_marginEnd">3dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/widget_btn_bg</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">#FF5B3E9B</item>
+    </style>
+</resources>

@@ -1,5 +1,9 @@
 package com.qzc.campuslife.ui
 
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -14,21 +18,23 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +95,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -109,6 +114,9 @@ import com.qzc.campuslife.data.CampusNetAuth
 import com.qzc.campuslife.data.Countdown
 import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.EduStore
+import com.qzc.campuslife.data.ExamItem
+import com.qzc.campuslife.data.countdown
+import com.qzc.campuslife.data.homeExam
 import com.qzc.campuslife.data.ExamStore
 import com.qzc.campuslife.data.IcsParser
 import com.qzc.campuslife.data.IcsStore
@@ -121,6 +129,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 首页 → 功能页的简单路由 */
 @Composable
@@ -142,21 +152,27 @@ fun CampusApp(
 
     // Android 15 起 targetSdk 35 强制 edge-to-edge，必须自己让开状态栏/挖孔/底部手势条
     // 背景铺满整窗（连状态栏、导航条区域一起），内容再按 safeDrawing 内缩，避免边上一道色差
-    Box(Modifier.fillMaxSize().background(appBackgroundBrush())) {
+    GlassBackground {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             LockGate(lockEnabled) {
             var route by rememberSaveable { mutableStateOf("home") }
             var parcelTarget by remember { mutableStateOf<String?>(null) }
             /** 「两个都刷新」时，第一项抓完后自动接第二个登录页 */
             var pendingRefresh by remember { mutableStateOf<String?>(null) }
+            var fromProfile by rememberSaveable { mutableStateOf(false) }
+            fun returnToParent() {
+                route = if (fromProfile) "profile" else "home"
+                fromProfile = false
+            }
             BackHandler(enabled = route != "home") {
                 pendingRefresh = null
-                route = "home"
+                returnToParent()
             }
 
             // 桌面小部件 / 长按快捷方式带进来的动作，解锁后执行一次
             LaunchedEffect(quickAction) {
                 val act = quickAction ?: return@LaunchedEffect
+                fromProfile = false
                 pendingRefresh = null
                 when {
                     act == "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else route = "hotconf"
@@ -176,26 +192,24 @@ fun CampusApp(
                 onQuickActionConsumed()
             }
 
+            // Keep the last snapshot while the returning page refreshes, including after an import.
+            var homeSnapshot by remember { mutableStateOf<HomeStats?>(null) }
+            LaunchedEffect(route, refreshTick) {
+                if (route == "home") homeSnapshot = withContext(Dispatchers.Default) { homeStats(ctx) }
+            }
             AnimatedContent(
                 targetState = route,
                 transitionSpec = {
                     (fadeIn(tween(MotionTiming.duration(MotionTiming.pageEnter))) +
-                            slideInVertically(tween(MotionTiming.duration(MotionTiming.pageEnter))) { it / 18 } +
-                            scaleIn(
-                                initialScale = 0.96f,
-                                animationSpec = if (MotionTiming.animationsEnabled())
-                                    spring(dampingRatio = 0.78f, stiffness = 320f)
-                                else tween(0)
-                            )) togetherWith
-                            (fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit))) +
-                                    scaleOut(targetScale = 0.985f, animationSpec = tween(MotionTiming.duration(MotionTiming.pageExit))))
+                        slideInVertically(tween(MotionTiming.duration(MotionTiming.pageEnter))) { it / 48 }) togetherWith
+                        fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
                 },
                 label = "routeTransition"
             ) { target ->
                 when (target) {
                 "home" -> HomeScreen(
                     lockEnabled = lockEnabled,
-                    refreshTick = refreshTick,
+                    stats = homeSnapshot,
                     onLockChange = { on ->
                         lockEnabled = on
                         prefs.edit().putBoolean("lock_enabled", on).apply()
@@ -206,12 +220,18 @@ fun CampusApp(
                         route = "timetable_login"
                     }
                 )
+                "profile" -> FeaturePage("我的", { route = "home" }) {
+                    ProfileScreen(lockEnabled, { on ->
+                        lockEnabled = on
+                        prefs.edit().putBoolean("lock_enabled", on).apply()
+                    },refreshTick) { next -> fromProfile = true; route = next }
+                }
                 "parcel" -> FeaturePage("快递取件码", { route = "home" }) {
                     ParcelScreen(autoOpen = parcelTarget) { parcelTarget = null }
                 }
                 "timetable", "timetable_login" -> FeaturePage("课表", {
                     pendingRefresh = null
-                    route = "home"
+                    returnToParent()
                 }) {
                     TimetableScreen(
                         autoOpenLogin = target == "timetable_login",
@@ -224,7 +244,7 @@ fun CampusApp(
                 }
                 "exam", "exam_login" -> FeaturePage("考试报名", {
                     pendingRefresh = null
-                    route = "home"
+                    returnToParent()
                 }) {
                     ExamScreen(
                         autoOpenLogin = target == "exam_login",
@@ -238,12 +258,12 @@ fun CampusApp(
                         }
                     )
                 }
-                "netauth" -> FeaturePage("校园网", { route = "home" }) { NetAuthScreen() }
+                "netauth" -> FeaturePage("校园网", { returnToParent() }) { NetAuthScreen() }
                 "info" -> FeaturePage("校历与速查", { route = "home" }) { CampusInfoScreen() }
-                "hotconf" -> FeaturePage("热水小程序", { route = "home" }) {
-                    HotWaterConfigScreen(onBack = { route = "home" })
+                "hotconf" -> FeaturePage("热水小程序", { returnToParent() }) {
+                    HotWaterConfigScreen(onBack = { returnToParent() })
                 }
-                else -> HomeScreen(lockEnabled, refreshTick, {}, { route = it }, {})
+                else -> HomeScreen(lockEnabled, homeSnapshot, {}, { route = it }, {})
                 }
             }
         }
@@ -253,37 +273,21 @@ fun CampusApp(
 
 /* ---------------- 首页：所有功能平铺 ---------------- */
 
-/**
- * 整窗背景：从顶部淡紫一路渐到背景色。
- * 画在最外层（含状态栏/导航条区域），这样状态栏那条不会和页面内容出现一道色差边。
- */
-@Composable
-private fun appBackgroundBrush(): Brush = Brush.verticalGradient(
-    listOf(
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-        MaterialTheme.colorScheme.background,
-        MaterialTheme.colorScheme.background
-    )
-)
-
 private data class HomeEntry(
     val route: String,
     val title: String,
-    val subtitle: String,
-    val emoji: String,
-    val tint: Color,
-    val tint2: Color
+    val subtitle: String
 )
 
 /** 全部可选功能：首页「常用」从这里面挑，没挑中的落到「一点就走」 */
 private val allFeatures = listOf(
-    HomeEntry("parcel", "快递取件码", "菜鸟 · 拼多多", "📦", Color(0xFF7B61FF), Color(0xFFA48CFF)),
-    HomeEntry("timetable", "课表", "本周 / 任意周", "🗓", Color(0xFF00A88B), Color(0xFF52D6B8)),
-    HomeEntry("exam", "考试报名", "校内安排 · 等级考试", "📝", Color(0xFFFF7A59), Color(0xFFFFB08F)),
-    HomeEntry("netauth", "校园网", "教室 / 图书馆认证", "📶", Color(0xFF2E8BFF), Color(0xFF74B6FF)),
-    HomeEntry("hot", "热水澡", "拉起云闪付小程序", "💧", Color(0xFF18A0FB), Color(0xFF67C6FF)),
-    HomeEntry("alipay", "支付宝付款码", "直接跳到付款码", "💳", Color(0xFF1677FF), Color(0xFF66A6FF)),
-    HomeEntry("info", "校历与速查", "教学周 · 常用网址", "🧭", Color(0xFF6C5CE7), Color(0xFFA29BFE))
+    HomeEntry("parcel", "快递取件码", "菜鸟 · 拼多多"),
+    HomeEntry("timetable", "课表", "本周 / 任意周"),
+    HomeEntry("exam", "考试报名", "校内安排 · 等级考试"),
+    HomeEntry("netauth", "校园网", "教室 / 图书馆认证"),
+    HomeEntry("hot", "热水澡", "拉起云闪付小程序"),
+    HomeEntry("alipay", "支付宝付款码", "直接跳到付款码"),
+    HomeEntry("info", "校历与速查", "教学周 · 常用网址")
 )
 
 /** 大标题旁边轮着显示的小语录，点一下换一条 */
@@ -333,8 +337,7 @@ private data class HomeStats(
     val firstClass: String,
     val nextClass: String,
     val nextClassCountdown: String,
-    val examName: String,
-    val examCountdown: String,
+    val exams: List<ExamItem>,
     val syncDays: Long?
 )
 
@@ -385,11 +388,6 @@ private fun homeStats(ctx: Context): HomeStats {
     } ?: "暂无后续课程"
 
     val exams = ExamStore.load(ctx)
-    val next = exams.mapNotNull { e ->
-        val at = Countdown.examStart(e.time)
-        if (at != null && !at.toLocalDate().isBefore(today)) at to e.name else null
-    }.minByOrNull { it.first }
-    val examCountdown = next?.let { Countdown.until(now, it.first) } ?: ""
     val syncDays = DataHooks.daysSince(maxOf(EduStore.lastUpdated(ctx), IcsStore.lastIcsUpdated(ctx)))
 
     return HomeStats(
@@ -399,8 +397,7 @@ private fun homeStats(ctx: Context): HomeStats {
         firstClass = first,
         nextClass = nextClass,
         nextClassCountdown = nextClassCountdown,
-        examName = next?.second ?: "暂无安排",
-        examCountdown = examCountdown,
+        exams = exams,
         syncDays = syncDays
     )
 }
@@ -409,19 +406,17 @@ private fun homeStats(ctx: Context): HomeStats {
 @Composable
 private fun HomeScreen(
     lockEnabled: Boolean,
-    refreshTick: Int,
+    stats: HomeStats?,
     onLockChange: (Boolean) -> Unit,
     onOpen: (String) -> Unit,
     onRefreshBoth: () -> Unit
 ) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var stats by remember { mutableStateOf(homeStats(ctx)) }
     var netOnline by remember { mutableStateOf<Boolean?>(null) }
     val probeExec = remember { Executors.newSingleThreadExecutor() }
 
     fun refresh() {
-        stats = homeStats(ctx)
         probeExec.execute {
             // 没连 Wi-Fi 时不显示「校园网未认证」，避免移动数据下误报
             val st = runCatching { CampusNetAuth.probe(ctx) }.getOrNull()
@@ -429,8 +424,6 @@ private fun HomeScreen(
         }
     }
 
-    // 每次重新打开 / 回到前台 / 重进首页，倒计时、课表与考试数据都重算一遍
-    LaunchedEffect(refreshTick) { stats = homeStats(ctx) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) refresh()
@@ -527,14 +520,28 @@ private fun HomeScreen(
         )
     }
 
+    val scroll = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            state = scroll,
+            modifier = Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithCache {
+                    val height = 28.dp.toPx()
+                    val mask = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = height)
+                    onDrawWithContent {
+                        drawContent()
+                        if (scroll.canScrollBackward) {
+                            drawRect(mask, size = Size(size.width, height), blendMode = BlendMode.DstIn)
+                        }
+                    }
+                }
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().appearIn(0).padding(top = 16.dp),
+                    Modifier.fillMaxWidth().homeEntrance(0).padding(top = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -545,7 +552,7 @@ private fun HomeScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("✦", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+
                         }
                         AnimatedContent(
                             targetState = quote,
@@ -558,7 +565,7 @@ private fun HomeScreen(
                             Column(
                                 Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.045f))
+                                    
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -569,13 +576,8 @@ private fun HomeScreen(
                                     "「${item.text}」",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    modifier = Modifier.basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        initialDelayMillis = 900,
-                                        repeatDelayMillis = 1800,
-                                        velocity = 22.dp
-                                    )
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
                                 if (attribution.isNotBlank()) {
@@ -584,49 +586,46 @@ private fun HomeScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        modifier = Modifier.basicMarquee(
-                                            iterations = Int.MAX_VALUE,
-                                            initialDelayMillis = 1100,
-                                            repeatDelayMillis = 1800,
-                                            velocity = 18.dp
-                                        )
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
                         Text(
-                            stats.greeting + " · 南宁师范大学",
+                            stats?.let { it.greeting + " · 南宁师范大学" } ?: "南宁师范大学",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 2.dp)
                         )
                     }
-                    Text("🏫", style = MaterialTheme.typography.headlineSmall)
+                    Avatar(avatarId(IcsStore.prefs(ctx)), Modifier.size(48.dp).clip(CircleShape)
+                        .semantics { contentDescription = "我的" }.pressScale({ onOpen("profile") }))
                 }
             }
 
             item {
-                HeroCard(
+                if (stats == null) {
+                    Box(Modifier.fillMaxWidth().height(280.dp).clip(MaterialTheme.shapes.extraLarge)
+                        .glass(primary = true), contentAlignment = Alignment.Center) {
+                        Text("正在读取周历…", color = MaterialTheme.colorScheme.onSurface)
+                    }
+                } else HeroCard(
                     stats,
                     netOnline,
                     onRefresh = { showRefresh = true },
                     onOpenTimetable = { onOpen("timetable") },
                     onOpenExam = { onOpen("exam") },
                     onOpenNetAuth = { onOpen("netauth") },
-                    modifier = Modifier.appearIn(70)
+                    modifier = Modifier
                 )
             }
 
             item {
                 Row(
-                    Modifier.fillMaxWidth().appearIn(120).padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "常用",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    SectionLabel("常用")
                     Spacer(Modifier.weight(1f))
                     Text(
                         "自定义",
@@ -635,14 +634,14 @@ private fun HomeScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
-                            .clickable { editing = true }
+                            .pressScale({ editing = true })
                             .padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
             }
 
             item {
-                Column(Modifier.appearIn(170), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     quick.chunked(2).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             row.forEach { e ->
@@ -663,7 +662,7 @@ private fun HomeScreen(
                 item { SectionLabel("一点就走") }
 
                 item {
-                    Column(Modifier.appearIn(210), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         rest.forEach { e ->
                             LiteRow(
                                 e,
@@ -678,12 +677,7 @@ private fun HomeScreen(
             item { ReminderSettingsCard() }
 
             item {
-                Card(
-                    Modifier.fillMaxWidth().appearIn(250),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-                ) {
+                CampusCard(Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -699,6 +693,7 @@ private fun HomeScreen(
                         Switch(
                             checked = lockEnabled,
                             onCheckedChange = {
+                                ctx.feedback(Touch.Select)
                                 onLockChange(it)
                                 Toast.makeText(
                                     ctx,
@@ -713,36 +708,16 @@ private fun HomeScreen(
 
             item {
                 Text(
-                    "v${com.qzc.campuslife.BuildConfig.VERSION_NAME} · 自用单机版",
+                    "v${com.qzc.campuslife.BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().appearIn(300).padding(top = 6.dp, bottom = 22.dp)
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 22.dp)
                 )
             }
         }
 
-        // 顶部渐隐：滚动内容顶到状态栏时化成背景色，不出现一刀切的硬边
-        val topColor = lerp(
-            MaterialTheme.colorScheme.background,
-            MaterialTheme.colorScheme.primary,
-            0.16f
-        )
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(26.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0f to topColor,
-                            0.45f to topColor,
-                            1f to topColor.copy(alpha = 0f)
-                        )
-                    )
-                )
-        )
+
     }
 }
 
@@ -750,9 +725,10 @@ private fun HomeScreen(
 private fun SectionLabel(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(top = 2.dp)
     )
 }
 
@@ -768,70 +744,45 @@ private fun HeroCard(
     onOpenNetAuth: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(heroGradient())
-            .padding(20.dp)
-    ) {
-        Column {
+    val display = rememberExamDisplay(s.exams)
+    val exam = display.rows.homeExam(display.now)
+    val today = display.now.toLocalDate()
+    val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
+    Box(modifier.fillMaxWidth().homeEntrance(45).glass(primary = true)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        s.weekLine,
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        s.nextClass,
-                        color = Color.White.copy(alpha = 0.95f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .padding(top = 6.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .pressScale(onOpenTimetable)
-                    )
+                    Text("${today.year} 年 ${today.monthValue} 月", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text(s.weekLine, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 }
-                Box(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.20f))
-                        .pressScale(onRefresh)
-                        .padding(horizontal = 11.dp, vertical = 6.dp)
-                ) {
-                    Text("↻ 刷新", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                Box(Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = .09f))
+                    .pressScale(onRefresh).padding(horizontal = 14.dp, vertical = 9.dp)) {
+                    Text("↻  刷新", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StatChip("下一节", s.nextClassCountdown.ifBlank { "—" }, onClick = onOpenTimetable)
-                StatChip("距考试", s.examCountdown.ifBlank { "—" }, onClick = onOpenExam)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                repeat(7) { offset ->
+                    val date = monday.plusDays(offset.toLong())
+                    val selected = date == today
+                    val ink = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                    Column(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
+                        .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                        .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("一二三四五六日"[offset].toString(), color = ink, style = MaterialTheme.typography.labelSmall)
+                        Text(date.dayOfMonth.toString(), color = ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HeroLine("下一节", s.nextClass, s.nextClassCountdown, onOpenTimetable)
+            HeroLine("距考试", exam?.item?.name?.ifBlank { "未命名考试" } ?: "近期无考试",
+                exam?.countdown(display.now).orEmpty(), onOpenExam)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 StatChip("今日", "${s.todayCount} 节", onClick = onOpenTimetable)
                 StatChip("校园网", when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" }, onClick = onOpenNetAuth)
-                if (s.syncDays != null && s.syncDays >= 7) {
-                    StatChip("课表", "${s.syncDays} 天前")
-                }
+                if (s.syncDays != null && s.syncDays >= 7) StatChip("课表", "${s.syncDays} 天前")
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "最近考试 · ${s.examName} · 首节 ${s.firstClass}",
-                    color = Color.White.copy(alpha = 0.85f),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            Text("首节 · ${s.firstClass}", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -839,7 +790,7 @@ private fun HeroCard(
 /** 提醒设置：默认折叠；标题右侧提供一键取消全部提醒。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReminderSettingsCard() {
+internal fun ReminderSettingsCard() {
     val ctx = LocalContext.current
     val prefs = remember { IcsStore.prefs(ctx) }
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -886,7 +837,7 @@ private fun ReminderSettingsCard() {
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (!granted) Toast.makeText(ctx, "没给通知权限，提醒不会弹出", Toast.LENGTH_LONG).show()
+        if (!granted) { ctx.feedback(Touch.Error); Toast.makeText(ctx, "没给通知权限，提醒不会弹出", Toast.LENGTH_LONG).show() }
         else ReminderCenter.reschedule(ctx)
     }
 
@@ -914,16 +865,11 @@ private fun ReminderSettingsCard() {
                 Text(title, style = MaterialTheme.typography.titleSmall)
                 Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked = checked, onCheckedChange = onChecked)
+            Switch(checked = checked, onCheckedChange = { ctx.feedback(Touch.Select); onChecked(it) })
         }
     }
 
-    Card(
-        Modifier.fillMaxWidth().appearIn(230),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
+    CampusCard(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
             Row(
                 Modifier
@@ -1014,6 +960,7 @@ private fun ReminderSettingsCard() {
                             FilterChip(
                                 selected = selected,
                                 onClick = {
+                                    ctx.feedback(Touch.Select)
                                     ReminderCenter.toggleMin(ctx, m)
                                     classMins = ReminderCenter.selectedMins(ctx)
                                     if (!selected) ensurePermissions()
@@ -1048,6 +995,7 @@ private fun ReminderSettingsCard() {
                             FilterChip(
                                 selected = selected,
                                 onClick = {
+                                    ctx.feedback(Touch.Select)
                                     ReminderCenter.toggleExamDay(ctx, d)
                                     examDays = ReminderCenter.selectedExamDays(ctx)
                                     if (!selected) ensurePermissions()
@@ -1073,17 +1021,17 @@ private fun StatChip(label: String, value: String, onClick: (() -> Unit)? = null
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(Color.White.copy(alpha = 0.20f))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha=.08f))
             .then(if (onClick != null) Modifier.pressScale(onClick) else Modifier)
             .animateContentSize(tween(MotionTiming.duration(210)))
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
+        Text(label, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.width(6.dp))
         Text(
             value,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold
         )
@@ -1098,30 +1046,12 @@ private fun QuickTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {}
 ) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .pressScaleCombined(onClick, onLongClick)
-            .padding(16.dp)
-    ) {
-        Box(
-            Modifier
-                .size(46.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(e.tint, e.tint2))),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(e.emoji, style = MaterialTheme.typography.titleLarge)
-        }
-        Spacer(Modifier.height(12.dp))
+    Column(modifier.glass()
+        .pressScaleCombined(onClick, onLongClick).padding(14.dp)) {
+        CampusMark(e.route, Modifier.size(38.dp))
+        Spacer(Modifier.height(10.dp))
         Text(e.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(
-            e.subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 2.dp)
-        )
+        Text(e.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1131,19 +1061,12 @@ private fun LiteRow(e: HomeEntry, onClick: () -> Unit, onLongClick: () -> Unit =
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surface)
+            .glass()
             .pressScaleCombined(onClick, onLongClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(e.tint, e.tint2))),
-            contentAlignment = Alignment.Center
-        ) { Text(e.emoji, style = MaterialTheme.typography.titleMedium) }
+        CampusMark(e.route, Modifier.size(38.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(e.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Text(
@@ -1161,7 +1084,7 @@ private fun LiteRow(e: HomeEntry, onClick: () -> Unit, onLongClick: () -> Unit =
 }
 
 /**
- * 自定义首页：勾选 = 放「常用」大卡（最多 6 个，↑↓ 调顺序）；
+ * 自定义首页：勾选 = 放「常用」大卡（最多 6 个，拖动把手调顺序）；
  * 不勾的进「一点就走」，点右边的眼睛可以彻底隐藏。
  */
 @Composable
@@ -1171,6 +1094,7 @@ private fun QuickEditDialog(
     onDismiss: () -> Unit,
     onSave: (List<String>, List<String>) -> Unit
 ) {
+    val ctx = LocalContext.current
     var draft by remember {
         mutableStateOf(selected.filter { id -> allFeatures.any { it.route == id } })
     }
@@ -1179,7 +1103,7 @@ private fun QuickEditDialog(
     }
     var dragging by remember { mutableStateOf<String?>(null) }
     var dragDy by remember { mutableFloatStateOf(0f) }
-    val rowPx = with(LocalDensity.current) { 40.dp.toPx() }
+    var rowPx by remember { mutableFloatStateOf(1f) }
     // 已选中的按 draft 顺序排在最前（拖动才看得到效果），没选中的按固定顺序排在后面
     val rows = draft.mapNotNull { id -> allFeatures.firstOrNull { it.route == id } } +
             allFeatures.filter { it.route !in draft }
@@ -1187,32 +1111,29 @@ private fun QuickEditDialog(
         onDismissRequest = onDismiss,
         title = { Text("自定义首页") },
         text = {
-            Column(
-                Modifier
-                    .heightIn(max = 440.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Text(
-                    "勾上 = 放「常用」大卡（最多 6 个）；不勾的进「一点就走」，点眼睛能整个藏起来。大卡通住右边的 ⠿ 上下拖动可排序。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                rows.forEach { f ->
+            LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                item {
+                    Text("最多选 6 个常用入口。拖动把手调整顺序，点眼睛可隐藏其余入口。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                }
+                items(rows, key = { it.route }) { f ->
                     val idx = draft.indexOf(f.route)
                     val checked = idx >= 0
                     val hiddenRow = hiddenDraft.contains(f.route)
                     val isDragging = dragging == f.route
+                    val rowColor by animateColorAsState(
+                        if (isDragging) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        tween(MotionTiming.duration(150)), label = "dragSurface"
+                    )
                     Row(
                         Modifier
-                            .fillMaxWidth()
+                            .fillMaxWidth().heightIn(min = 48.dp).onSizeChanged { if (checked) rowPx = it.height.toFloat() }
+                            .animateItem(fadeInSpec = null, placementSpec = tween(MotionTiming.duration(180)), fadeOutSpec = null)
                             .zIndex(if (isDragging) 1f else 0f)
                             .graphicsLayer { translationY = if (isDragging) dragDy else 0f }
                             .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isDragging) MaterialTheme.colorScheme.surfaceVariant
-                                else Color.Transparent
-                            )
+                            .background(rowColor)
                             .clickable {
                                 if (checked) {
                                     draft = draft - f.route
@@ -1225,11 +1146,7 @@ private fun QuickEditDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(checked = checked, onCheckedChange = null)
-                        Text(
-                            f.emoji,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.alpha(if (hiddenRow) 0.4f else 1f)
-                        )
+                        CampusMark(f.route,Modifier.size(30.dp))
                         Text(
                             f.title,
                             style = MaterialTheme.typography.bodyLarge,
@@ -1269,6 +1186,7 @@ private fun QuickEditDialog(
         confirmButton = {
             TextButton(onClick = {
                 val q = if (draft.isEmpty()) DEFAULT_QUICK else draft
+                ctx.feedback(Touch.Success)
                 onSave(q, hiddenDraft.filter { it !in q })
             }) { Text("保存") }
         },
@@ -1284,19 +1202,24 @@ private fun DragHandle(
     onEnd: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val ctx = LocalContext.current
+    val start by rememberUpdatedState(onStart)
+    val drag by rememberUpdatedState(onDrag)
+    val end by rememberUpdatedState(onEnd)
+    val cancel by rememberUpdatedState(onCancel)
     Box(
         Modifier
-            .size(34.dp)
+            .size(48.dp).semantics { contentDescription = "拖动排序" }.padding(5.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
             .pointerInput(Unit) {
                 detectDragGestures(
-                    onDragStart = { onStart() },
-                    onDragEnd = { onEnd() },
-                    onDragCancel = { onCancel() },
+                    onDragStart = { ctx.feedback(Touch.Select); start() },
+                    onDragEnd = { ctx.feedback(Touch.Select); end() },
+                    onDragCancel = { cancel() },
                     onDrag = { change, amount ->
                         change.consume()
-                        onDrag(amount.y)
+                        drag(amount.y)
                     }
                 )
             },
@@ -1345,12 +1268,13 @@ private fun FeaturePage(title: String, onBack: () -> Unit, content: @Composable 
             }
             Text(
                 title,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 12.dp)
             )
         }
-        Box(Modifier.weight(1f).appearIn(40)) { content() }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        Box(Modifier.weight(1f)) { content() }
     }
 }
 
@@ -1430,8 +1354,8 @@ private fun ParcelScreen(autoOpen: String? = null, onAutoOpenDone: () -> Unit = 
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(parcelEntries) { entry ->
-            Card(Modifier.fillMaxWidth()) {
+        items(parcelEntries, key = { it.name }) { entry ->
+            CampusCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text(entry.name, style = MaterialTheme.typography.titleMedium)
                     Text(entry.hint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
@@ -1492,7 +1416,7 @@ private fun ParcelMemoCard() {
     var cabinet by remember { mutableStateOf("") }
     var expires by remember { mutableStateOf("") }
 
-    Card(Modifier.fillMaxWidth()) {
+    CampusCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("手动记一条取件码", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -1674,4 +1598,5 @@ private fun openUrl(ctx: Context, url: String, fallback: String? = null) {
         }
     }
 }
+
 

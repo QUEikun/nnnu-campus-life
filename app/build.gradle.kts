@@ -12,8 +12,8 @@ android {
         applicationId = "com.qzc.campuslife"
         minSdk = 26
         targetSdk = 35
-        versionCode = 59
-        versionName = "0.59"
+        versionCode = 63
+        versionName = "0.63"
     }
 
     buildTypes {

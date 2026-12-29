@@ -8,7 +8,9 @@
 
 ## 直接装 APK（不动源码）
 
-仓库提供 v0.59 APK（debug 签名，Android 8.0+ / minSdk 26）：[下载 nnnu-campus-life-v0.59.apk](downloads/nnnu-campus-life-v0.59.apk)。
+[下载安装 v0.63](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.63) · [历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
+
+Android 8.0 及以上。开发人员为 **人智院数据qzc**。
 
 装法：手机点开下载好的 apk → 允许「安装未知应用」→ 安装。覆盖安装会保留原有课表和设置（同一个包名），v0.43 会把旧格式保存的密码自动迁移成 Keystore 加密格式。debug 签名和 Play 上你见过的包不同，属正常。
 
@@ -29,7 +31,11 @@ gradle assembleDebug --console=plain
 
 环境：AGP 8.7.3 / Kotlin 2.0.21 / Gradle 8.9 / compileSdk 35 / minSdk 26 / targetSdk 35。
 
-## 现在长什么样（v0.59）
+## v0.63
+
+从首页头像进入「我的 → 通用 → 主题」，可选雾蓝、青瓷、琥珀、暮紫。玻璃底纹和界面强调色随选项即时更新，主题选择保存在本机并适配系统浅深色。「关于」显示开发人员署名，首页底部仅显示版本号。
+
+## v0.59 功能记录
 
 - **首页**：大标题旁语录从一言 HTTPS 接口获取，24 小时缓存、断网时回退本地语录，点击立即联网换一条并显示作者/出处；过长语录与署名缓慢横向滚动，点击反馈用柔和底色并去掉突兀的黑色按压框 → Hero 呼吸渐变卡（下一节与今日跳课表、距考试跳考试报名、校园网跳认证；空白处无点击）→「常用」两列大卡 →「一点就走」三行 → 可展开提醒卡片 → 应用锁（默认关）→ 版本号。
 - **一键刷新**：Hero 卡「↻ 刷新」弹出竖排一列三个按钮「📚 刷新课表 / 📝 刷新考试 / ↻ 两个都刷新」；选两个都刷新会先刷课表，成功后再自动接考试登录页。
