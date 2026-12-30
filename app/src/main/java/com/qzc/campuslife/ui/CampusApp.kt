@@ -14,7 +14,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -125,7 +124,6 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlin.math.roundToInt
 import kotlin.math.abs
-import kotlin.random.Random
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
@@ -162,7 +160,6 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** 首页 → 功能页的简单路由 */
@@ -372,22 +369,6 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
     var dragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(index.toFloat()) }
     var dragMovement by remember { mutableFloatStateOf(0f) }
-    var dragDirection by remember { mutableFloatStateOf(1f) }
-    // Seed once per interaction: playful variance without frame-to-frame random jitter.
-    var orbPhase by remember { mutableFloatStateOf(0f) }
-    var orbStrength by remember { mutableFloatStateOf(1f) }
-    fun seedOrb() {
-        orbPhase = Random.nextFloat() * (2f * kotlin.math.PI.toFloat())
-        orbStrength = .65f + Random.nextFloat() * .35f
-    }
-    var tapTransition by remember { mutableStateOf(false) }
-    LaunchedEffect(tapTransition, index) {
-        if (tapTransition) {
-            delay(460L)
-            tapTransition = false
-        }
-    }
-    val lensMoving = effects && (dragging || tapTransition)
 
     BoxWithConstraints(modifier.padding(5.dp).heightIn(min = 58.dp)) {
         val cell = maxWidth / tabs.size
@@ -395,49 +376,36 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
         val position by animateFloatAsState(
             targetValue = if (dragging) dragPosition else index.toFloat(),
             animationSpec = if (dragging || !effects) snap()
-                else if (tapTransition) tween(335, delayMillis = 65, easing = FastOutSlowInEasing)
-                else spring(dampingRatio = .72f, stiffness = 290f),
+                else spring(dampingRatio = .75f, stiffness = 365f),
             label = "glassLensPosition"
         )
-        // Collapse to a tiny icon before traversing, then expand from circle to capsule on landing.
-        val compactness by animateFloatAsState(
-            targetValue = if (lensMoving) 1f else 0f,
-            animationSpec = if (!effects) snap() else if (lensMoving) tween(75, easing = FastOutSlowInEasing)
-                else spring(dampingRatio = .72f, stiffness = 270f),
-            label = "glassOrbCompact"
+        val deformation by animateFloatAsState(
+            targetValue = if (dragging && effects) .13f + abs(dragMovement) * .13f else 0f,
+            animationSpec = if (!effects) snap() else spring(dampingRatio = .74f, stiffness = 420f),
+            label = "glassDeformation"
         )
         val glintMovement by animateFloatAsState(
-            if (dragging && effects) dragMovement else if (tapTransition && effects) dragDirection * .60f else 0f,
+            if (dragging && effects) dragMovement else 0f,
             animationSpec = if (effects) spring(dampingRatio = .82f, stiffness = 480f) else snap(),
             label = "glassDirectionalGlint"
         )
-        val dimensions = liquidOrbDimensions(cell.value, 58f, compactness)
-        val wobble = liquidOrbWobble(position, orbPhase, orbStrength, compactness)
-        val lensWidth = (dimensions.width * wobble.scale).dp.coerceAtMost(maxWidth)
-        val lensHeight = (dimensions.height * wobble.scale).dp
-        val lensLeft = (cell * (position.coerceIn(0f, (tabs.size - 1).toFloat()) + .5f) -
-            lensWidth / 2 + wobble.x.dp).coerceIn(0.dp, (maxWidth - lensWidth).coerceAtLeast(0.dp))
-        val hoverIndex = when {
-            dragging -> liquidTabIndex(dragPosition, tabs.size)
-            tapTransition -> liquidTabIndex(position, tabs.size)
-            else -> index
-        }
+        val lensWidth = (cell * (1f + deformation)).coerceAtMost(maxWidth)
+        val lensHeight = 58.dp * (1f - deformation * .23f)
+        val lensLeft = (cell * (position.coerceIn(0f, (tabs.size - 1).toFloat()) + .5f) - lensWidth / 2)
+            .coerceIn(0.dp, (maxWidth - lensWidth).coerceAtLeast(0.dp))
+        val hoverIndex = if (dragging) liquidTabIndex(dragPosition, tabs.size) else index
         Box(Modifier.fillMaxWidth().heightIn(min = 58.dp)
             .pointerInput(cellPx, tabs.size) {
                 detectHorizontalDragGestures(
                     onDragStart = { point ->
                         dragPosition = liquidTabPosition(point.x, cellPx, tabs.size)
                         dragMovement = 0f
-                        tapTransition = false
-                        seedOrb()
-                        dragDirection = if (dragPosition >= currentIndex.toFloat()) 1f else -1f
                         dragging = true
                     },
                     onHorizontalDrag = { change, delta ->
                         change.consume()
                         dragPosition = liquidTabPosition(change.position.x, cellPx, tabs.size)
                         dragMovement = (delta / (cellPx * .18f).coerceAtLeast(1f)).coerceIn(-1f, 1f)
-                        if (abs(delta) > .35f) dragDirection = if (delta > 0f) 1f else -1f
                     },
                     onDragEnd = {
                         val next = liquidTabIndex(dragPosition, tabs.size)
@@ -454,28 +422,13 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
                     }
                 )
             }) {
-            Box(
-                Modifier.offset(x = lensLeft, y = (58.dp - lensHeight) / 2 + wobble.y.dp)
-                    .width(lensWidth).height(lensHeight)
-                    .padding(horizontal = 2.dp * (1f - compactness.coerceIn(0f, 1f)))
-                    .liquidLens(lensMoving, glintMovement + wobble.glint),
-                contentAlignment = Alignment.Center
-            ) {
-                val iconAlpha = ((compactness - .64f) / .36f).coerceIn(0f, 1f)
-                if (iconAlpha > .01f) {
-                    val mini = Modifier.size(13.dp).graphicsLayer { alpha = iconAlpha }
-                    when (tabs[hoverIndex].first) {
-                        "home" -> Icon(Icons.Default.Home, null, mini, tint = colors.primary)
-                        "profile" -> Icon(Icons.Default.Person, null, mini, tint = colors.primary)
-                        "timetable" -> Icon(painterResource(R.drawable.campus_timetable), null, mini, tint = colors.primary)
-                        else -> Icon(painterResource(R.drawable.campus_exam), null, mini, tint = colors.primary)
-                    }
-                }
-            }
+            Box(Modifier.offset(x = lensLeft, y = (58.dp - lensHeight) / 2)
+                .width(lensWidth).height(lensHeight).padding(horizontal = 2.dp)
+                .liquidLens(dragging, glintMovement))
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 tabs.forEachIndexed { tabIndex, (route, label) ->
                     val selected = route == selectedRoute
-                    val highlighted = tabIndex == hoverIndex && compactness < .64f
+                    val highlighted = tabIndex == hoverIndex
                     val ink by animateColorAsState(
                         if (highlighted) colors.primary else colors.onSurfaceVariant,
                         animationSpec = tween(MotionTiming.duration(130)), label = "glassTabInk"
@@ -487,15 +440,7 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
                             .keyTravel(source)
                             .selectable(selected = selected, role = Role.Tab, interactionSource = source,
                                 indication = null, onClick = {
-                                    if (!selected) {
-                                        if (effects) {
-                                            seedOrb()
-                                            dragDirection = if (tabIndex > currentIndex) 1f else -1f
-                                            tapTransition = true
-                                        }
-                                        ctx.feedback(Touch.Select)
-                                        onSelect(route)
-                                    }
+                                    if (!selected) { ctx.feedback(Touch.Select); onSelect(route) }
                                 }).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
