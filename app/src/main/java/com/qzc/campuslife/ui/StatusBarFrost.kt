@@ -49,7 +49,9 @@ internal fun StatusBarFrost(
     backdrop: GlassBackdrop,
     topInset: Dp,
     scrolling: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    featherBelow: Dp = 26.dp,
+    sampleEnabled: Boolean = true
 ) {
     val strength by animateFloatAsState(
         targetValue = if (scrolling) 1f else 0f,
@@ -64,20 +66,40 @@ internal fun StatusBarFrost(
     // The upper edge matches the same lightfield as CampusBackground.
     val base = if (globalGlass) lerp(colors.background, colors.primary, if (dark) .115f else .18f)
         else colors.background
-    val useSample = backdrop.enabled && LocalView.current.isHardwareAccelerated
+    val useSample = sampleEnabled && globalGlass && backdrop.enabled && LocalView.current.isHardwareAccelerated
     val density = LocalDensity.current
-    val blurRadius = with(density) { 10.dp.toPx() }
     val topPx = with(density) { topInset.toPx() }
-    val effect = remember(useSample, blurRadius) {
-        if (useSample) BlurEffect(blurRadius, blurRadius, TileMode.Clamp) else null
+    val overlayHeight = topInset + featherBelow.coerceAtLeast(1.dp)
+
+    // Smooth mode and ordinary feature-page headers use a single composited gradient.
+    // No saved display list, masked offscreen layer or RenderEffect is needed.
+    if (!useSample) {
+        Box(
+            modifier.fillMaxWidth().height(overlayHeight).drawWithCache {
+                val hold = (topPx / size.height.coerceAtLeast(1f)).coerceIn(0f, .92f)
+                val feather = 1f - hold
+                val fade = Brush.verticalGradient(
+                    0f to base.copy(alpha = .97f),
+                    hold to base.copy(alpha = .97f),
+                    (hold + feather * .35f) to base.copy(alpha = .68f),
+                    (hold + feather * .68f) to base.copy(alpha = .24f),
+                    1f to base.copy(alpha = 0f)
+                )
+                onDrawBehind { drawRect(fade, alpha = strength.coerceIn(0f, 1f)) }
+            }
+        )
+        return
     }
+
+    val blurRadius = with(density) { 10.dp.toPx() }
+    val effect = remember(blurRadius) { BlurEffect(blurRadius, blurRadius, TileMode.Clamp) }
     val blurred = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier
             .fillMaxWidth()
-            .height(topInset + 26.dp)
+            .height(overlayHeight)
             .onGloballyPositioned { origin = it.positionInRoot() }
             .clipToBounds()
             .graphicsLayer {

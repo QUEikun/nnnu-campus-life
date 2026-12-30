@@ -162,34 +162,3 @@ fun CampusMapScreen() {
         }
     }
 }
-
-/**
- * Reserved campus service entry. No school electricity service URL or balance is
- * assumed. Integrate the verified public mini-program/website link here once supplied.
- */
-@Composable
-fun DormElectricityScreen() {
-    val colors = MaterialTheme.colorScheme
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp)
-    ) {
-        item {
-            CampusCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("宿舍电费", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                    Text("待接入", style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                    Text("学校电费服务入口尚未配置。待确认官方小程序或网页链接后开放查询。", style = MaterialTheme.typography.bodyLarge)
-                    HorizontalDivider(color = colors.surfaceVariant)
-                    Text("剩余电量", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                    Text("暂不可查询", style = MaterialTheme.typography.titleLarge, color = colors.onSurfaceVariant)
-                    CampusButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
-                        Text("暂未开放")
-                    }
-                    Text("目前不会发送宿舍、账号或缴费信息，也不会展示模拟电量。", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}

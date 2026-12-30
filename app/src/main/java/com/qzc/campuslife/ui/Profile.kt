@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.qzc.campuslife.BuildConfig
 import com.qzc.campuslife.data.CampusNetAuth
 import com.qzc.campuslife.data.IcsStore
+import com.qzc.campuslife.data.clearEduSessionCookies
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,6 +78,32 @@ private fun Group(title:String,content:@Composable ColumnScope.()->Unit) {
     }
 }
 
+/** One accessibility switch target for both the row and its visible thumb. */
+@Composable
+private fun AppearanceSwitchRow(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier.fillMaxWidth().toggleable(
+            value = checked,
+            role = Role.Switch,
+            onValueChange = onCheckedChange
+        ).heightIn(min = 62.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked, onCheckedChange = null)
+    }
+}
+
 @Composable
 internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int,bottomInset:Dp=0.dp,onOpen:(String)->Unit) {
     val ctx=LocalContext.current
@@ -86,6 +113,8 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
     var nicknameDraft by rememberSaveable { mutableStateOf("") }
     val palette = LocalCampusPalette.current
     val globalGlass = LocalGlobalGlassEnabled.current
+    val dockGlass = LocalDockGlassEnabled.current
+    val smoothMode = !globalGlass && !dockGlass
     val scope=rememberCoroutineScope()
     var enabled by remember { mutableStateOf(prefs.getBoolean(TOUCH_ENABLED,true)) }
     var level by remember { mutableIntStateOf(prefs.getInt(TOUCH_LEVEL,1).coerceIn(0,2)) }
@@ -124,6 +153,18 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
                 }
             }
         }
+        item("smooth_mode") {
+            AppearanceSwitchRow(
+                title = "流畅模式",
+                detail = if (smoothMode) "玻璃效果已关闭，保留胶囊移动与高刷新率" else "一键关闭全局与 Dock 玻璃，减轻渲染负担",
+                checked = smoothMode,
+                onCheckedChange = {
+                    setSmoothMode(prefs, it)
+                    ctx.feedback(Touch.Select)
+                },
+                modifier = Modifier.campusSurface()
+            )
+        }
         item("image") { Group("个人信息") {
             SettingRow("自定义昵称",nickname) { editNickname() }
             SettingRow("设置图像",if(busy) "正在处理图像…" else "从系统相册选择并居中裁剪") {
@@ -133,7 +174,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
         } }
         item("account") { Group("账号与登录") {
             SettingRow("教务登录",if(account.isBlank()) "本机尚未保存账号" else "已保存账号 · 尾号 "+account.takeLast(3)) { onOpen("timetable_login") }
-            SettingRow("退出本机登录","清除已保存的教务凭据和应用内网页会话") { dialog="账号" }
+            SettingRow("退出本机登录","清除已保存的教务凭据和教务网页会话") { dialog="账号" }
         } }
         item("reminders") { Group("提醒与触感") {
             SettingRow("系统通知",if(notifyOn) "已允许" else "已关闭") {
@@ -171,25 +212,24 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
             SettingRow("热水澡设置",if(hotWaterReady(ctx)) "已配置热水小程序" else "配置热水小程序") { onOpen("hotconf") }
         } }
         item("device") { Group("通用") {
-            Row(
-                Modifier.fillMaxWidth()
-                    .toggleable(
-                        value = globalGlass,
-                        role = Role.Switch,
-                        onValueChange = {
-                            prefs.edit().putBoolean(GLOBAL_GLASS_ENABLED_KEY, it).apply()
-                            ctx.feedback(Touch.Select)
-                        }
-                    )
-                    .heightIn(min=58.dp).padding(horizontal=16.dp,vertical=8.dp),
-                verticalAlignment=Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f).padding(end=12.dp)) {
-                    Text("全局液态玻璃",style=MaterialTheme.typography.titleSmall)
-                    Text("关闭后恢复普通界面，底部导航仍保留液态玻璃",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            AppearanceSwitchRow(
+                title = "全局液态玻璃",
+                detail = "独立控制页面与卡片材质，不改变 Dock 设置",
+                checked = globalGlass,
+                onCheckedChange = {
+                    prefs.edit().putBoolean(GLOBAL_GLASS_ENABLED_KEY, it).apply()
+                    ctx.feedback(Touch.Select)
                 }
-                Switch(globalGlass,onCheckedChange=null)
-            }
+            )
+            AppearanceSwitchRow(
+                title = "Dock 栏液态玻璃",
+                detail = "关闭后保留悬浮胶囊与移动动效，不再折射、模糊",
+                checked = dockGlass,
+                onCheckedChange = {
+                    prefs.edit().putBoolean(DOCK_GLASS_ENABLED_KEY, it).apply()
+                    ctx.feedback(Touch.Select)
+                }
+            )
             Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text("应用锁",Modifier.weight(1f)); Switch(locked,onCheckedChange={ctx.feedback(Touch.Select);onLock(it)})
             }
@@ -233,7 +273,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
         "头像"->"清除头像？";"账号"->"退出本机登录？";"默认设置"->"恢复外观与触感默认设置？";else->dialog
     })},text={Text(when(dialog) {
         "头像"->"删除本机头像文件，首页和个人页将显示称呼首字。"
-        "账号"->"将清除本机保存的教务账号、密码及本应用内的网页 Cookie。教务与校园网网页下次可能需要重新登录。"
+        "账号"->"将清除本机保存的教务账号、密码和教务网页会话，不影响宿舍电费等其他服务。若学校统一认证仍登录，需在官方网页注销。"
         "默认设置"->"删除自选头像，恢复开启震动与中档强度。"
         "缓存"->"头像可在「清除头像」中删除。课表和考试安排可在各自的页面管理。"
         else->"nnnu校园生活  v"+BuildConfig.VERSION_NAME+"\n开发人员  人智院数据qzc"
@@ -245,13 +285,10 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
                 updateAvatar { clearAvatar(ctx) }
             }
             "账号" -> {
-                val cookies=android.webkit.CookieManager.getInstance()
-                cookies.removeAllCookies {
-                    cookies.flush()
-                    prefs.edit().remove(KEY_USER).remove(KEY_PASS).apply()
-                    account=""
-                    ctx.feedback(Touch.Success)
-                }
+                clearEduSessionCookies()
+                prefs.edit().remove(KEY_USER).remove(KEY_PASS).apply()
+                account=""
+                ctx.feedback(Touch.Success)
             }
         }
         dialog=""

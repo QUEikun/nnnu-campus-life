@@ -39,26 +39,44 @@ import androidx.compose.ui.unit.dp
 import com.qzc.campuslife.data.IcsStore
 
 internal const val GLOBAL_GLASS_ENABLED_KEY = "global_glass_enabled"
+internal const val DOCK_GLASS_ENABLED_KEY = "dock_glass_enabled"
 
-/** Independent of the floating navigation material, which always stays liquid. */
+/** The card/page and the floating dock optical materials are independent. */
 internal val LocalGlobalGlassEnabled = compositionLocalOf { true }
+internal val LocalDockGlassEnabled = compositionLocalOf { true }
 
 @Composable
-internal fun rememberGlobalGlassEnabled(): Boolean {
+private fun rememberGlassPreference(preference: String): Boolean {
     val context = LocalContext.current
     val prefs = remember(context) { IcsStore.prefs(context) }
-    var enabled by remember(prefs) { mutableStateOf(prefs.getBoolean(GLOBAL_GLASS_ENABLED_KEY, true)) }
-    DisposableEffect(prefs) {
+    var enabled by remember(prefs, preference) { mutableStateOf(prefs.getBoolean(preference, true)) }
+    DisposableEffect(prefs, preference) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == GLOBAL_GLASS_ENABLED_KEY || key == null) {
-                enabled = prefs.getBoolean(GLOBAL_GLASS_ENABLED_KEY, true)
+            if (key == preference || key == null) {
+                enabled = prefs.getBoolean(preference, true)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        enabled = prefs.getBoolean(GLOBAL_GLASS_ENABLED_KEY, true)
+        enabled = prefs.getBoolean(preference, true)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     return enabled
+}
+
+@Composable
+internal fun rememberGlobalGlassEnabled(): Boolean = rememberGlassPreference(GLOBAL_GLASS_ENABLED_KEY)
+
+@Composable
+internal fun rememberDockGlassEnabled(): Boolean = rememberGlassPreference(DOCK_GLASS_ENABLED_KEY)
+
+/** Atomic one-tap preset. Turning off smooth mode enables both optical materials;
+ * individual switches always remain usable. Never changes the display refresh preference.
+ */
+internal fun setSmoothMode(prefs: SharedPreferences, enabled: Boolean) {
+    prefs.edit()
+        .putBoolean(GLOBAL_GLASS_ENABLED_KEY, !enabled)
+        .putBoolean(DOCK_GLASS_ENABLED_KEY, !enabled)
+        .apply()
 }
 
 /** Subtle, opaque containers for standard Material dialogs, without muddying text/inputs. */

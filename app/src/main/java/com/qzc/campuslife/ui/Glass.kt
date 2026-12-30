@@ -139,6 +139,25 @@ internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): M
         .border(1.dp, Brush.verticalGradient(listOf(highlight, edge, edge)), shape)
 }
 
+/** Lightweight suspended dock: no capture, RenderEffect, refraction or glass sheen. */
+@Composable
+internal fun Modifier.plainDockSurface(): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(34.dp)
+    return this.shadow(3.dp, shape, clip = false)
+        .clip(shape)
+        .background(colors.surface)
+        .border(.8.dp, colors.outlineVariant, shape)
+}
+
+/** Preserve the moving selection capsule in smooth mode without any optical shader. */
+@Composable
+internal fun Modifier.plainDockLens(): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(percent = 50)
+    return this.clip(shape).background(lerp(colors.surface, colors.primary, .13f))
+}
+
 /** The official v0.63 hero treatment stays local to the top card, not the whole page. */
 @Composable
 internal fun Modifier.officialHeroSurface(): Modifier {

@@ -78,6 +78,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.DisposableEffect
@@ -160,6 +161,10 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import androidx.compose.runtime.key
+import com.qzc.campuslife.data.refreshTimetableInBackground
+import com.qzc.campuslife.data.refreshExamsInBackground
 import kotlinx.coroutines.withContext
 
 /** 首页 → 功能页的简单路由 */
@@ -183,6 +188,9 @@ fun CampusApp(
     // Android 15 起 targetSdk 35 强制 edge-to-edge，必须自己让开状态栏/挖孔/底部手势条
     // The page owns the status inset, letting scroll content softly pass behind the status bar.
     // Keep horizontal cutout and bottom system gesture insets safe.
+    val dockGlass = rememberDockGlassEnabled()
+    val globalGlass = LocalGlobalGlassEnabled.current
+    CompositionLocalProvider(LocalDockGlassEnabled provides dockGlass) {
     CampusBackground {
         val statusInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
         Box(Modifier.fillMaxSize().windowInsetsPadding(
@@ -196,6 +204,18 @@ fun CampusApp(
             var zoomOrigin by remember { mutableStateOf(TransformOrigin.Center) }
             var transitionBounds by remember { mutableStateOf<Rect?>(null) }
             val homeScroll = rememberLazyListState()
+            var timetableQuickVersion by remember { mutableIntStateOf(0) }
+            var examQuickVersion by remember { mutableIntStateOf(0) }
+            suspend fun syncMessage(action: suspend () -> Unit): String? {
+                return try {
+                    action()
+                    null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    e.message ?: "同步失败，已保留本地数据"
+                }
+            }
             fun openFromCard(next: String, bounds: Rect) {
                 val area = transitionBounds
                 zoomOrigin = if (area == null || area.width <= 0f || area.height <= 0f) TransformOrigin.Center
@@ -228,9 +248,19 @@ fun CampusApp(
                         route = "parcel"
                     }
                     act == "timetable" -> route = "timetable"
-                    act == "refresh_timetable" -> route = "timetable_login"
+                    act == "refresh_timetable" -> {
+                        route = "timetable"
+                        val error = syncMessage { refreshTimetableInBackground(ctx) }
+                        if (error == null) timetableQuickVersion++
+                        Toast.makeText(ctx, error ?: "课表已刷新", Toast.LENGTH_LONG).show()
+                    }
                     act == "exam" -> route = "exam"
-                    act == "refresh_exam" -> route = "exam_login"
+                    act == "refresh_exam" -> {
+                        route = "exam"
+                        val error = syncMessage { refreshExamsInBackground(ctx) }
+                        if (error == null) examQuickVersion++
+                        Toast.makeText(ctx, error ?: "考试安排已刷新", Toast.LENGTH_LONG).show()
+                    }
                     act == "netauth" -> route = "netauth"
                     act == "info" -> route = "info"
                     act == "study_tasks" -> route = "study_tasks"
@@ -250,10 +280,22 @@ fun CampusApp(
                 if (route == "home") {
                     homeRefreshing = true
                     try {
+                        // Initial display/foreground reads local data. Only an explicit refresh
+                        // performs authorized network synchronization, never navigates to login.
                         homeSnapshot = withContext(Dispatchers.IO) { homeStats(ctx) }
                         if (homeReload != lastReload) {
                             lastReload = homeReload
-                            Toast.makeText(ctx, "已刷新本地课表和考试；教务同步请到对应页面登录", Toast.LENGTH_SHORT).show()
+                            val timetableError = syncMessage { refreshTimetableInBackground(ctx) }
+                            val examError = syncMessage { refreshExamsInBackground(ctx) }
+                            homeSnapshot = withContext(Dispatchers.IO) { homeStats(ctx) }
+                            val failures = listOfNotNull(
+                                timetableError?.let { "课表：$it" },
+                                examError?.let { "考试：$it" }
+                            )
+                            Toast.makeText(ctx,
+                                if (failures.isEmpty()) "课表和考试已刷新"
+                                else failures.joinToString("；"),
+                                Toast.LENGTH_LONG).show()
                         }
                     } finally { homeRefreshing = false }
                 }
@@ -264,7 +306,8 @@ fun CampusApp(
             AnimatedContent(
                 targetState = route,
                 modifier = Modifier.fillMaxSize()
-                    .recordGlassBackdrop(backdrop, showBottomBar),
+                    .recordGlassBackdrop(backdrop, (showBottomBar && dockGlass) ||
+                        (globalGlass && route == "home" && homeScroll.canScrollBackward)),
                 transitionSpec = {
                     val enter = MotionTiming.duration(320)
                     val exit = MotionTiming.duration(250)
@@ -313,12 +356,24 @@ fun CampusApp(
                 "timetable", "timetable_login" -> FeaturePage("课表", {
                     returnToParent()
                 }, showBack = target != "timetable" || fromProfile) {
-                    TimetableScreen(autoOpenLogin = target == "timetable_login", bottomInset = if (showBottomBar) 88.dp else 0.dp)
+                    key(timetableQuickVersion) {
+                        TimetableScreen(
+                            autoOpenLogin = target == "timetable_login",
+                            bottomInset = if (showBottomBar) 88.dp else 0.dp,
+                            onRefreshTimetable = { refreshTimetableInBackground(ctx) }
+                        )
+                    }
                 }
                 "exam", "exam_login" -> FeaturePage("考试报名", { returnToParent() },
                     showBack = target != "exam" || fromProfile) {
-                    ExamScreen(autoOpenLogin = target == "exam_login", bottomInset = if (showBottomBar) 88.dp else 0.dp) { ok ->
-                        if (ok) Toast.makeText(ctx, "考试安排已刷新", Toast.LENGTH_SHORT).show()
+                    key(examQuickVersion) {
+                        ExamScreen(
+                            autoOpenLogin = target == "exam_login",
+                            bottomInset = if (showBottomBar) 88.dp else 0.dp,
+                            onRefreshExams = { refreshExamsInBackground(ctx) }
+                        ) { ok ->
+                            if (ok) Toast.makeText(ctx, "考试安排已刷新", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
                 "netauth" -> FeaturePage("校园网", { returnToParent() }) { NetAuthScreen() }
@@ -338,7 +393,8 @@ fun CampusApp(
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .padding(horizontal = 18.dp, vertical = 8.dp)
                         .widthIn(max = 460.dp).fillMaxWidth()
-                        .floatingGlass(backdrop, sample = true)
+                        .then(if (dockGlass) Modifier.floatingGlass(backdrop, sample = true)
+                            else Modifier.plainDockSurface())
                 ) { next ->
                     if (route != next) {
                         parcelTarget = null
@@ -348,12 +404,17 @@ fun CampusApp(
                     }
                 }
             }
-            StatusBarFrost(backdrop, topInset = statusInset,
-                scrolling = route == "home" && homeScroll.canScrollBackward,
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth())
+            StatusBarFrost(
+                backdrop, topInset = statusInset,
+                scrolling = route != "home" || homeScroll.canScrollBackward,
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                featherBelow = if (route == "home") 26.dp else 10.dp,
+                sampleEnabled = globalGlass && route == "home"
+            )
             }
         }
         }
+    }
     }
 }
 
@@ -366,6 +427,7 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
     val currentIndex by rememberUpdatedState(index)
     val selectTab by rememberUpdatedState(onSelect)
     val effects = MotionTiming.animationsEnabled()
+    val dockGlass = LocalDockGlassEnabled.current
     var dragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(index.toFloat()) }
     var dragMovement by remember { mutableFloatStateOf(0f) }
@@ -380,13 +442,13 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
             label = "glassLensPosition"
         )
         val deformation by animateFloatAsState(
-            targetValue = if (dragging && effects) .13f + abs(dragMovement) * .13f else 0f,
-            animationSpec = if (!effects) snap() else spring(dampingRatio = .74f, stiffness = 420f),
+            targetValue = if (dragging && effects && dockGlass) .13f + abs(dragMovement) * .13f else 0f,
+            animationSpec = if (!effects || !dockGlass) snap() else spring(dampingRatio = .74f, stiffness = 420f),
             label = "glassDeformation"
         )
         val glintMovement by animateFloatAsState(
-            if (dragging && effects) dragMovement else 0f,
-            animationSpec = if (effects) spring(dampingRatio = .82f, stiffness = 480f) else snap(),
+            if (dragging && effects && dockGlass) dragMovement else 0f,
+            animationSpec = if (effects && dockGlass) spring(dampingRatio = .82f, stiffness = 480f) else snap(),
             label = "glassDirectionalGlint"
         )
         val lensWidth = (cell * (1f + deformation)).coerceAtMost(maxWidth)
@@ -424,7 +486,7 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
             }) {
             Box(Modifier.offset(x = lensLeft, y = (58.dp - lensHeight) / 2)
                 .width(lensWidth).height(lensHeight).padding(horizontal = 2.dp)
-                .liquidLens(dragging, glintMovement))
+                .then(if (dockGlass) Modifier.liquidLens(dragging, glintMovement) else Modifier.plainDockLens()))
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 tabs.forEachIndexed { tabIndex, (route, label) ->
                     val selected = route == selectedRoute
@@ -680,7 +742,7 @@ private fun HomeScreen(
 
             item {
                 if (stats == null) {
-                    Box(Modifier.fillMaxWidth().height(240.dp).officialHeroSurface(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(180.dp).officialHeroSurface(), contentAlignment = Alignment.Center) {
                         Text("正在读取周历…", color = MaterialTheme.colorScheme.onSurface)
                     }
                 } else HeroCard(
@@ -847,7 +909,7 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** Official v0.63 one-piece hero card; dates, nickname and local refresh retain the new behavior. */
+/** Calendar ends at the agenda heading; practical timeline rows belong outside the large glass card. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HeroCard(
@@ -874,6 +936,7 @@ private fun HeroCard(
     val weekAgendas = remember(monday, s.courses, s.exams) {
         (0..6).map { homeDayAgenda(monday.plusDays(it.toLong()), s.courses, s.exams) }
     }
+    val nextCourse = if (selectedDate == today) nextHomeCourse(s.courses, now) else null
     val colors = MaterialTheme.colorScheme
     var datePicker by rememberSaveable { mutableStateOf(false) }
     if (datePicker) {
@@ -893,7 +956,8 @@ private fun HeroCard(
         }
     }
 
-    Column(modifier.fillMaxWidth().officialHeroSurface().padding(18.dp),
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().officialHeroSurface().padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).pressScale({ datePicker = true })) {
@@ -928,8 +992,6 @@ private fun HeroCard(
                 }
             }
         }
-        HorizontalDivider(color = colors.outlineVariant.copy(alpha = .72f))
-        val nextCourse = if (selectedDate == today) nextHomeCourse(s.courses, now) else null
         if (nextCourse != null) {
             val start = nextCourse.date.atTime(nextCourse.start)
             val countdown = if (java.time.Duration.between(now, start).toSeconds() < 60)
@@ -961,6 +1023,9 @@ private fun HeroCard(
             Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试",
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
+    }
+    // Keep the timeline, exam rows and campus network status outside the hero.
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (agenda.courses.isEmpty()) {
             HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
         } else agenda.courses.forEachIndexed { index, course ->
@@ -988,6 +1053,7 @@ private fun HeroCard(
             Text(if (remaining == 0) "今天的课程均已开始" else "今天还有 %d 节课未开始".format(remaining),
                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
+    }
     }
 }
 
@@ -1496,7 +1562,8 @@ private fun FeaturePage(title: String, onBack: () -> Unit, showBack: Boolean = t
                 modifier = Modifier.padding(start = 4.dp)
             )
         }
-        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        // The page title sits on the same continuous background, without a hard separator line.
+        Spacer(Modifier.height(2.dp))
         Box(Modifier.weight(1f)) { content() }
     }
 }

@@ -23,6 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,11 +67,53 @@ private val examEntries = listOf(
 fun ExamScreen(
     autoOpenLogin: Boolean = false,
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+    onRefreshExams: (suspend () -> Unit)? = null,
     onLoginFinished: (Boolean) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     var exams by remember { mutableStateOf(ExamStore.load(ctx)) }
     var showLogin by remember { mutableStateOf(autoOpenLogin) }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun refreshExams() {
+        if (refreshing) return
+        val refresh = onRefreshExams
+        if (refresh == null) {
+            exams = ExamStore.load(ctx)
+            Toast.makeText(ctx, "已刷新本地考试安排", Toast.LENGTH_SHORT).show()
+            return
+        }
+        refreshing = true
+        scope.launch {
+            try {
+                refresh()
+                exams = ExamStore.load(ctx)
+                onLoginFinished(true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Toast.makeText(ctx, e.message ?: "教务刷新失败，已保留原考试安排", Toast.LENGTH_LONG).show()
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    if (showLogin) {
+        EduExamScreen(
+            modifier = Modifier.padding(bottom = bottomInset),
+            onDismiss = { showLogin = false; onLoginFinished(false) },
+            onImported = { list ->
+                ExamStore.save(ctx, list)
+                exams = list
+                showLogin = false
+                DataHooks.afterExamChanged(ctx)
+                onLoginFinished(true)
+            }
+        )
+        return
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -76,7 +121,8 @@ fun ExamScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { LocalExamCard(exams, DataHooks.daysSince(ExamStore.lastUpdated(ctx)),
-            onRefresh = { showLogin = true }, onClear = {
+            refreshing = refreshing, onRefresh = ::refreshExams,
+            onLogin = { showLogin = true }, onClear = {
                 ExamStore.clear(ctx)
                 exams = emptyList()
                 DataHooks.afterExamChanged(ctx)
@@ -113,18 +159,6 @@ fun ExamScreen(
         }
     }
 
-    if (showLogin) {
-        EduExamScreen(
-            onDismiss = { showLogin = false; onLoginFinished(false) },
-            onImported = { list ->
-                ExamStore.save(ctx, list)
-                exams = list
-                showLogin = false
-                DataHooks.afterExamChanged(ctx)
-                onLoginFinished(true)
-            }
-        )
-    }
 }
 
 /** 校内考试安排：抓回来就存本地，之后不联网也能看 */
@@ -132,7 +166,9 @@ fun ExamScreen(
 private fun LocalExamCard(
     exams: List<ExamItem>,
     daysSinceSync: Long?,
+    refreshing: Boolean,
     onRefresh: () -> Unit,
+    onLogin: () -> Unit,
     onClear: () -> Unit
 ) {
     val display = rememberExamDisplay(exams)
@@ -142,7 +178,7 @@ private fun LocalExamCard(
             Text("校内考试安排", style = MaterialTheme.typography.titleMedium)
             Text(
                 if (exams.isEmpty() && daysSinceSync == null) {
-                    "近期无考试。点下面按钮登录一次教务，考试时间、地点、座位号会直接抓进这里，以后不联网也能看。"
+                    "未同步考试安排。首次请登录教务，登录后可直接刷新并离线查看。"
                 } else {
                     val fresh = when (daysSinceSync) {
                         null -> "从未同步"
@@ -188,11 +224,12 @@ private fun LocalExamCard(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRefresh) {
-                    Text(if (exams.isEmpty()) "登录教务查一次" else "重新查")
+                Button(onClick = onRefresh, enabled = !refreshing) {
+                    Text(if (refreshing) "同步中…" else "刷新考试")
                 }
+                TextButton(onClick = onLogin, enabled = !refreshing) { Text("教务登录") }
                 if (exams.isNotEmpty()) {
-                    TextButton(onClick = onClear) { Text("清空") }
+                    TextButton(onClick = onClear, enabled = !refreshing) { Text("清空") }
                 }
             }
         }
