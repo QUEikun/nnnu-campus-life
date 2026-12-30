@@ -40,8 +40,8 @@ import com.qzc.campuslife.data.IcsStore
  * 坑：`upwallet://native/webview?url=<分享页>` 云闪付只当普通入口，停在首页进不去小程序。
  * 真正能落地的是：
  *   upwallet://applet?encryptAppId=..&toLink=..&partnerId=..&scenarioId=1006
- * 但这些参数是「某所学校的水务服务」专属，公开仓库里一律不放：
- * 首次使用在 App 里粘一次云闪付分享链接（或手填三项），自动解析后只存本机。
+ * 预置南宁师范大学公共小程序分享配置；使用者可主动选用或手动替换。
+ * 本地账户、密码及用户自己配置的其他参数仍只存本机。
  */
 
 private const val K_SHARE = "hw_share_url"
@@ -57,6 +57,15 @@ data class HotWaterCfg(
     val toLink: String,
     val scenario: String,
     val shareUrl: String
+)
+
+/** 南宁师大公共热水服务入口（不含个人登录信息）。 */
+internal val NNNU_HOT_WATER_DEFAULT = HotWaterCfg(
+    appId = "6bee7eb3322d006e",
+    partnerId = "1a654df4cc4a41dc94eb5c495748dfb7",
+    toLink = "https://nnsf.zjhone.com/h5/index.html",
+    scenario = "1006",
+    shareUrl = "https://base.cup.com.cn/s/wl/WebAPP/helpAgree/page/appletShare/xL3s1I?params=eyJlbmNyeXB0QXBwSWQiOiI2YmVlN2ViMzMyMmQwMDZlIiwidG9MaW5rIjoiaHR0cHMlM0ElMkYlMkZubnNmLnpqaG9uZS5jb20lMkZoNSUyRmluZGV4Lmh0bWwiLCJwYXJ0bmVySWQiOiIxYTY1NGRmNGNjNGE0MWRjOTRlYjVjNDk1NzQ4ZGZiNyJ9"
 )
 
 fun hotWaterCfg(ctx: Context): HotWaterCfg {
@@ -114,7 +123,7 @@ fun openHotWater(ctx: Context) {
 
     val candidates = listOfNotNull(applet, c.shareUrl.takeIf { it.isNotBlank() })
     if (candidates.isEmpty()) {
-        Toast.makeText(ctx, "还没填热水小程序参数：在 App 里点「热水澡」，粘一次分享链接即可", Toast.LENGTH_LONG)
+        Toast.makeText(ctx, "请在「热水澡」设置中使用默认配置或手动配置链接", Toast.LENGTH_LONG)
             .show()
         return
     }
@@ -165,6 +174,18 @@ fun HotWaterConfigScreen(onBack: () -> Unit = {}) {
         }
     }
 
+    fun applyDefault() {
+        val cfg = NNNU_HOT_WATER_DEFAULT
+        share = cfg.shareUrl
+        appid = cfg.appId
+        partner = cfg.partnerId
+        toLink = cfg.toLink
+        scen = cfg.scenario
+        saveHotWaterCfg(ctx, cfg)
+        ctx.feedback(Touch.Success)
+        tip = "已保存南宁师范大学默认配置"
+    }
+
     fun persist(): Boolean {
         if (appid.isBlank() || partner.isBlank() || toLink.isBlank()) {
             ctx.feedback(Touch.Error)
@@ -183,11 +204,17 @@ fun HotWaterConfigScreen(onBack: () -> Unit = {}) {
     ) {
         Text("热水小程序参数", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "学校的热水在云闪付小程序里。仓库不预置任何学校的参数，这里填一次、只存在本机。\n" +
-                    "取法：云闪付打开热水小程序 → 右上角「…」→ 分享 → 复制链接，粘到下面。",
+            "南宁师范大学的同学可直接使用默认配置。其他学校可手动配置自己的小程序链接，配置只保存在本机。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        Button(onClick = { applyDefault() }, modifier = Modifier.fillMaxWidth()) {
+            Text("使用默认（南宁师大）")
+        }
+        Text("手动配置", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text("云闪付 → 热水小程序 → 分享 → 复制链接",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         OutlinedTextField(
             value = share,
