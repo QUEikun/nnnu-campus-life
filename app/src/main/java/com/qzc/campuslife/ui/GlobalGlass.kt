@@ -40,6 +40,7 @@ import com.qzc.campuslife.data.IcsStore
 
 internal const val GLOBAL_GLASS_ENABLED_KEY = "global_glass_enabled"
 internal const val DOCK_GLASS_ENABLED_KEY = "dock_glass_enabled"
+internal const val SMOOTH_MODE_ENABLED_KEY = "smooth_mode_enabled"
 
 /** The card/page and the floating dock optical materials are independent. */
 internal val LocalGlobalGlassEnabled = compositionLocalOf { true }
@@ -69,14 +70,56 @@ internal fun rememberGlobalGlassEnabled(): Boolean = rememberGlassPreference(GLO
 @Composable
 internal fun rememberDockGlassEnabled(): Boolean = rememberGlassPreference(DOCK_GLASS_ENABLED_KEY)
 
-/** Atomic one-tap preset. Turning off smooth mode enables both optical materials;
- * individual switches always remain usable. Never changes the display refresh preference.
+/** Read the persisted mode independently from both material switches.
+ * Older installs with both switches off retain their smooth state on upgrade.
  */
-internal fun setSmoothMode(prefs: SharedPreferences, enabled: Boolean) {
+private fun readAppearanceMode(prefs: SharedPreferences): AppearanceModeState {
+    val global = prefs.getBoolean(GLOBAL_GLASS_ENABLED_KEY, true)
+    val dock = prefs.getBoolean(DOCK_GLASS_ENABLED_KEY, true)
+    return AppearanceModeState.fromPreferences(
+        global, dock,
+        if (prefs.contains(SMOOTH_MODE_ENABLED_KEY)) prefs.getBoolean(SMOOTH_MODE_ENABLED_KEY, false) else null
+    )
+}
+
+@Composable
+internal fun rememberSmoothModeEnabled(): Boolean {
+    val context = LocalContext.current
+    val prefs = remember(context) { IcsStore.prefs(context) }
+    var enabled by remember(prefs) { mutableStateOf(readAppearanceMode(prefs).smoothMode) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == SMOOTH_MODE_ENABLED_KEY ||
+                key == GLOBAL_GLASS_ENABLED_KEY || key == DOCK_GLASS_ENABLED_KEY) {
+                enabled = readAppearanceMode(prefs).smoothMode
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        enabled = readAppearanceMode(prefs).smoothMode
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return enabled
+}
+
+private fun writeAppearanceMode(prefs: SharedPreferences, state: AppearanceModeState) {
     prefs.edit()
-        .putBoolean(GLOBAL_GLASS_ENABLED_KEY, !enabled)
-        .putBoolean(DOCK_GLASS_ENABLED_KEY, !enabled)
+        .putBoolean(SMOOTH_MODE_ENABLED_KEY, state.smoothMode)
+        .putBoolean(GLOBAL_GLASS_ENABLED_KEY, state.globalGlass)
+        .putBoolean(DOCK_GLASS_ENABLED_KEY, state.dockGlass)
         .apply()
+}
+
+/** Smooth mode can turn optical materials off, never turn them on. */
+internal fun setSmoothMode(prefs: SharedPreferences, enabled: Boolean) {
+    writeAppearanceMode(prefs, readAppearanceMode(prefs).setSmooth(enabled))
+}
+
+internal fun setGlobalGlassEnabled(prefs: SharedPreferences, enabled: Boolean) {
+    writeAppearanceMode(prefs, readAppearanceMode(prefs).setGlobal(enabled))
+}
+
+internal fun setDockGlassEnabled(prefs: SharedPreferences, enabled: Boolean) {
+    writeAppearanceMode(prefs, readAppearanceMode(prefs).setDock(enabled))
 }
 
 /** Subtle, opaque containers for standard Material dialogs, without muddying text/inputs. */

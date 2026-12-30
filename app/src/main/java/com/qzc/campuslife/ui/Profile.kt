@@ -114,7 +114,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
     val palette = LocalCampusPalette.current
     val globalGlass = LocalGlobalGlassEnabled.current
     val dockGlass = LocalDockGlassEnabled.current
-    val smoothMode = !globalGlass && !dockGlass
+    val smoothMode = rememberSmoothModeEnabled()
     val scope=rememberCoroutineScope()
     var enabled by remember { mutableStateOf(prefs.getBoolean(TOUCH_ENABLED,true)) }
     var level by remember { mutableIntStateOf(prefs.getInt(TOUCH_LEVEL,1).coerceIn(0,2)) }
@@ -156,7 +156,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
         item("smooth_mode") {
             AppearanceSwitchRow(
                 title = "流畅模式",
-                detail = if (smoothMode) "玻璃效果已关闭，保留胶囊移动与高刷新率" else "一键关闭全局与 Dock 玻璃，减轻渲染负担",
+                detail = if (smoothMode) "玻璃效果已关闭，保留胶囊移动与高刷新率" else "开启时关闭两种玻璃，关闭模式后不会自动恢复",
                 checked = smoothMode,
                 onCheckedChange = {
                     setSmoothMode(prefs, it)
@@ -217,7 +217,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
                 detail = "独立控制页面与卡片材质，不改变 Dock 设置",
                 checked = globalGlass,
                 onCheckedChange = {
-                    prefs.edit().putBoolean(GLOBAL_GLASS_ENABLED_KEY, it).apply()
+                    setGlobalGlassEnabled(prefs, it)
                     ctx.feedback(Touch.Select)
                 }
             )
@@ -226,7 +226,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
                 detail = "关闭后保留悬浮胶囊与移动动效，不再折射、模糊",
                 checked = dockGlass,
                 onCheckedChange = {
-                    prefs.edit().putBoolean(DOCK_GLASS_ENABLED_KEY, it).apply()
+                    setDockGlassEnabled(prefs, it)
                     ctx.feedback(Touch.Select)
                 }
             )

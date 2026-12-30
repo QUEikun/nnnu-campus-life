@@ -909,7 +909,7 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** Calendar ends at the agenda heading; practical timeline rows belong outside the large glass card. */
+/** Calendar and next class remain compact; the full day agenda is grouped in a second themed card. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HeroCard(
@@ -1017,15 +1017,17 @@ private fun HeroCard(
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+    // A separate themed card groups the selected day agenda and connectivity actions.
+    Column(Modifier.fillMaxWidth().campusSurface(primary = true).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程",
                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试",
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
-    }
-    // Keep the timeline, exam rows and campus network status outside the hero.
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
         if (agenda.courses.isEmpty()) {
             HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
         } else agenda.courses.forEachIndexed { index, course ->
