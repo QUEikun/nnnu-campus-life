@@ -32,7 +32,7 @@ internal fun CampusCard(modifier: Modifier = Modifier, content: @Composable Colu
 }
 
 @Composable
-internal fun CampusMark(route: String, modifier: Modifier = Modifier) {
+internal fun CampusMark(route: String, modifier: Modifier = Modifier, bare: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val icon = when (route) {
         "parcel" -> R.drawable.campus_parcel
@@ -44,9 +44,12 @@ internal fun CampusMark(route: String, modifier: Modifier = Modifier) {
         else -> R.drawable.campus_info
     }
     val tint = colors.primary
-    Box(modifier.clip(MaterialTheme.shapes.small).background(colors.surfaceVariant),
-        contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), null, Modifier.fillMaxSize(.58f), tint = tint)
+    if (bare) {
+        Icon(painterResource(icon), null, modifier, tint = tint)
+    } else {
+        Box(modifier.clip(MaterialTheme.shapes.small).background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), null, Modifier.fillMaxSize(.58f), tint = tint)
+        }
     }
 }
 
