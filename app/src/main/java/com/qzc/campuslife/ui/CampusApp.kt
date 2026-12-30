@@ -120,9 +120,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
@@ -769,24 +766,26 @@ private fun HeaderQuote(quote: CampusQuote, modifier: Modifier = Modifier, onCli
         label = "headerQuote"
     ) { item ->
         val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
-        val line = buildAnnotatedString {
-            withStyle(SpanStyle(color = colors.primary)) { append("「${item.text}」") }
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                text = "「${item.text}」",
+                color = colors.primary,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    .then(if (animate) Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE, initialDelayMillis = 1200,
+                        repeatDelayMillis = 900, velocity = 26.dp
+                    ) else Modifier),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = if (animate) 1 else 3,
+                softWrap = !animate,
+                overflow = if (animate) TextOverflow.Clip else TextOverflow.Ellipsis
+            )
             if (attribution.isNotBlank()) {
-                withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append("  — $attribution") }
+                Text("— $attribution", color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
             }
         }
-        Text(
-            text = line,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                .then(if (animate) Modifier.basicMarquee(
-                    iterations = Int.MAX_VALUE, initialDelayMillis = 1200,
-                    repeatDelayMillis = 900, velocity = 26.dp
-                ) else Modifier),
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = if (animate) 1 else 3,
-            softWrap = !animate,
-            overflow = if (animate) TextOverflow.Clip else TextOverflow.Ellipsis
-        )
     }
 }
 @Composable
