@@ -909,7 +909,7 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** Calendar and next class remain compact; the full day agenda is grouped in a second themed card. */
+/** A single hero card contains the calendar, next class and complete day agenda. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HeroCard(
@@ -1017,10 +1017,7 @@ private fun HeroCard(
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
-    }
-    // A separate themed card groups the selected day agenda and connectivity actions.
-    Column(Modifier.fillMaxWidth().campusSurface(primary = true).padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The daily agenda continues inside this same date and next-class card.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程",
                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
