@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -109,4 +110,43 @@ internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): M
             drawContent()
         }
         .border(1.dp, Brush.verticalGradient(listOf(highlight, edge, edge)), shape)
+}
+
+/** The official v0.63 hero treatment stays local to the top card, not the whole page. */
+@Composable
+internal fun Modifier.officialHeroSurface(): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val shape = RoundedCornerShape(34.dp)
+    val top = lerp(colors.surface, colors.primary, if (dark) .14f else .17f)
+    val end = lerp(colors.surface, colors.primary, if (dark) .035f else .045f)
+    val highlight = if (dark) Color.White.copy(alpha = .18f) else Color.White.copy(alpha = .92f)
+    return this.clip(shape)
+        .background(Brush.linearGradient(listOf(top, colors.surface, end)))
+        .border(1.dp, Brush.verticalGradient(listOf(highlight, colors.outlineVariant.copy(alpha = .54f))), shape)
+}
+
+/** Moving lens: separate translucent material, specular edges and directional glint. */
+@Composable
+internal fun Modifier.liquidLens(dragging: Boolean, movement: Float): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val shape = RoundedCornerShape(32.dp)
+    val tint = colors.primaryContainer.copy(alpha = if (dragging) .72f else .78f)
+    val glint = Color.White.copy(alpha = if (dark) .22f else .78f)
+    val edge = colors.primary.copy(alpha = if (dragging) .28f else .15f)
+    return this.clip(shape)
+        .drawWithContent {
+            drawRect(tint)
+            val x = size.width * (.5f + movement.coerceIn(-1f, 1f) * .27f)
+            drawRect(Brush.radialGradient(
+                listOf(glint.copy(alpha = if (dark) .12f else .38f), Color.Transparent),
+                center = Offset(x, 0f),
+                radius = size.width.coerceAtLeast(1f) * .75f
+            ))
+            drawRect(Brush.verticalGradient(listOf(glint.copy(alpha = if (dark) .07f else .27f),
+                Color.Transparent, colors.primary.copy(alpha = .08f))))
+            drawContent()
+        }
+        .border(1.dp, Brush.verticalGradient(listOf(glint, edge, edge)), shape)
 }

@@ -14,8 +14,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -103,6 +103,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -112,6 +113,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlin.math.roundToInt
+import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -305,46 +307,98 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
     val colors = MaterialTheme.colorScheme
     val tabs = listOf("home" to "首页", "timetable" to "课表", "exam" to "考试", "profile" to "我的")
     val index = tabs.indexOfFirst { it.first == selectedRoute }.coerceAtLeast(0)
+    val currentIndex by rememberUpdatedState(index)
+    val selectTab by rememberUpdatedState(onSelect)
+    val effects = MotionTiming.animationsEnabled()
+    var dragging by remember { mutableStateOf(false) }
+    var dragPosition by remember { mutableFloatStateOf(index.toFloat()) }
+    var dragMovement by remember { mutableFloatStateOf(0f) }
+
     BoxWithConstraints(modifier.padding(5.dp).heightIn(min = 58.dp)) {
         val cell = maxWidth / tabs.size
-        val lensX by animateDpAsState(
-            targetValue = cell * index,
-            animationSpec = if (MotionTiming.animationsEnabled())
-                spring(dampingRatio = .77f, stiffness = 420f) else tween(0),
-            label = "glassLens"
+        val cellPx = with(LocalDensity.current) { cell.toPx() }
+        val position by animateFloatAsState(
+            targetValue = if (dragging) dragPosition else index.toFloat(),
+            animationSpec = if (dragging || !effects) snap()
+                else spring(dampingRatio = .75f, stiffness = 365f),
+            label = "glassLensPosition"
         )
-        Box(Modifier.offset(x = lensX).width(cell).height(58.dp).padding(horizontal = 2.dp)
-            .clip(RoundedCornerShape(29.dp))
-            .background(colors.primaryContainer.copy(alpha = .76f))
-            .border(1.dp, colors.primary.copy(alpha = .13f), RoundedCornerShape(29.dp)))
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            tabs.forEach { (route, label) ->
-                val selected = route == selectedRoute
-                val ink by animateColorAsState(
-                    if (selected) colors.primary else colors.onSurfaceVariant,
-                    animationSpec = tween(MotionTiming.duration(180)), label = "glassTabInk"
-                )
-                val source = remember { MutableInteractionSource() }
-                Column(
-                    Modifier.weight(1f).heightIn(min = 58.dp)
-                        .clip(RoundedCornerShape(29.dp))
-                        .keyTravel(source)
-                        .selectable(selected = selected, role = Role.Tab, interactionSource = source,
-                            indication = null, onClick = {
-                                if (!selected) { ctx.feedback(Touch.Select); onSelect(route) }
-                            }).padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    when (route) {
-                        "home" -> Icon(Icons.Default.Home, null, Modifier.size(23.dp), tint = ink)
-                        "profile" -> Icon(Icons.Default.Person, null, Modifier.size(23.dp), tint = ink)
-                        "timetable" -> Icon(painterResource(R.drawable.campus_timetable), null, Modifier.size(23.dp), tint = ink)
-                        else -> Icon(painterResource(R.drawable.campus_exam), null, Modifier.size(23.dp), tint = ink)
+        val deformation by animateFloatAsState(
+            targetValue = if (dragging && effects) .13f + abs(dragMovement) * .13f else 0f,
+            animationSpec = if (!effects) snap() else spring(dampingRatio = .74f, stiffness = 420f),
+            label = "glassDeformation"
+        )
+        val glintMovement by animateFloatAsState(
+            if (dragging && effects) dragMovement else 0f,
+            animationSpec = if (effects) spring(dampingRatio = .82f, stiffness = 480f) else snap(),
+            label = "glassDirectionalGlint"
+        )
+        val lensWidth = (cell * (1f + deformation)).coerceAtMost(maxWidth)
+        val lensHeight = 58.dp * (1f - deformation * .23f)
+        val lensLeft = (cell * (position.coerceIn(0f, (tabs.size - 1).toFloat()) + .5f) - lensWidth / 2)
+            .coerceIn(0.dp, (maxWidth - lensWidth).coerceAtLeast(0.dp))
+        val hoverIndex = if (dragging) liquidTabIndex(dragPosition, tabs.size) else index
+        Box(Modifier.fillMaxWidth().heightIn(min = 58.dp)
+            .pointerInput(cellPx, tabs.size) {
+                detectHorizontalDragGestures(
+                    onDragStart = { point ->
+                        dragPosition = liquidTabPosition(point.x, cellPx, tabs.size)
+                        dragMovement = 0f
+                        dragging = true
+                    },
+                    onHorizontalDrag = { change, delta ->
+                        change.consume()
+                        dragPosition = liquidTabPosition(change.position.x, cellPx, tabs.size)
+                        dragMovement = (delta / (cellPx * .18f).coerceAtLeast(1f)).coerceIn(-1f, 1f)
+                    },
+                    onDragEnd = {
+                        val next = liquidTabIndex(dragPosition, tabs.size)
+                        dragging = false
+                        dragMovement = 0f
+                        if (next != currentIndex) {
+                            ctx.feedback(Touch.Select)
+                            selectTab(tabs[next].first)
+                        }
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        dragMovement = 0f
                     }
-                    Spacer(Modifier.height(2.dp))
-                    Text(label, color = ink, style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                )
+            }) {
+            Box(Modifier.offset(x = lensLeft, y = (58.dp - lensHeight) / 2)
+                .width(lensWidth).height(lensHeight).padding(horizontal = 2.dp)
+                .liquidLens(dragging, glintMovement))
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
+                tabs.forEachIndexed { tabIndex, (route, label) ->
+                    val selected = route == selectedRoute
+                    val highlighted = tabIndex == hoverIndex
+                    val ink by animateColorAsState(
+                        if (highlighted) colors.primary else colors.onSurfaceVariant,
+                        animationSpec = tween(MotionTiming.duration(130)), label = "glassTabInk"
+                    )
+                    val source = remember { MutableInteractionSource() }
+                    Column(
+                        Modifier.weight(1f).heightIn(min = 58.dp)
+                            .clip(RoundedCornerShape(29.dp))
+                            .keyTravel(source)
+                            .selectable(selected = selected, role = Role.Tab, interactionSource = source,
+                                indication = null, onClick = {
+                                    if (!selected) { ctx.feedback(Touch.Select); onSelect(route) }
+                                }).padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        when (route) {
+                            "home" -> Icon(Icons.Default.Home, null, Modifier.size(23.dp), tint = ink)
+                            "profile" -> Icon(Icons.Default.Person, null, Modifier.size(23.dp), tint = ink)
+                            "timetable" -> Icon(painterResource(R.drawable.campus_timetable), null, Modifier.size(23.dp), tint = ink)
+                            else -> Icon(painterResource(R.drawable.campus_exam), null, Modifier.size(23.dp), tint = ink)
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(label, color = ink, style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal)
+                    }
                 }
             }
         }
@@ -566,7 +620,7 @@ private fun HomeScreen(
 
             item {
                 if (stats == null) {
-                    Box(Modifier.fillMaxWidth().height(144.dp).campusSurface(primary = true), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(240.dp).officialHeroSurface(), contentAlignment = Alignment.Center) {
                         Text("正在读取周历…", color = MaterialTheme.colorScheme.onSurface)
                     }
                 } else HeroCard(
@@ -738,8 +792,8 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** The date strip and native picker address the same selected day. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Official v0.63 one-piece hero card; dates, nickname and local refresh retain the new behavior. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HeroCard(
     s: HomeStats,
@@ -775,96 +829,100 @@ private fun HeroCard(
                 datePicker = false
             }, enabled = picker.selectedDateMillis != null) { Text("确定") } },
             dismissButton = { TextButton(onClick = { datePicker = false }) { Text("取消") } }) {
-            DatePicker(state = picker)
+            DatePicker(state = picker, title = { Text("选择日期", Modifier.padding(start = 24.dp, top = 16.dp)) },
+                headline = {
+                    val chosen = picker.selectedDateMillis?.let { Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate() }
+                    Text(chosen?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" } ?: "请选择日期",
+                        style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 24.dp, bottom = 12.dp))
+                })
         }
     }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.fillMaxWidth().campusSurface(primary = true).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).pressScale({ datePicker = true })) {
-                    Text(weekLabel, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                    Text("${selectedDate.monthValue}月${selectedDate.dayOfMonth}日 ▾",
-                        fontSize = 25.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                }
-                if (selectedDate != today) TextButton(onClick = { onSelectDate(today) }) { Text("今天") }
-                TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "刷新中" else "刷新") }
+    Column(modifier.fillMaxWidth().officialHeroSurface().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).pressScale({ datePicker = true })) {
+                Text("${selectedDate.year} 年 ${selectedDate.monthValue} 月 ${selectedDate.dayOfMonth} 日 ▾",
+                    style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
+                Text(weekLabel, color = colors.onSurface, style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold)
             }
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                repeat(7) { offset ->
-                    val date = monday.plusDays(offset.toLong())
-                    val selected = date == selectedDate
-                    val entry = weekAgendas[offset]
-                    val hasAgenda = entry.courses.isNotEmpty() || entry.exams.isNotEmpty()
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) colors.primaryContainer else Color.Transparent)
-                        .selectable(selected = selected, role = Role.Button, onClick = { onSelectDate(date) })
-                        .semantics { contentDescription = "${date.monthValue}月${date.dayOfMonth}日，${entry.courses.size}门课程，${entry.exams.size}场考试" }
-                        .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("一二三四五六日"[offset].toString(),
-                            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall)
-                        Spacer(Modifier.height(3.dp))
-                        Text(date.dayOfMonth.toString(),
-                            color = if (selected) colors.onPrimaryContainer else colors.onSurface,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                        Spacer(Modifier.height(3.dp))
-                        Box(Modifier.size(4.dp).background(if (hasAgenda) colors.primary else Color.Transparent, CircleShape))
-                    }
+            if (selectedDate != today) TextButton(onClick = { onSelectDate(today) }) { Text("今天") }
+            Box(Modifier.clip(CircleShape).background(colors.primary.copy(alpha = .09f))
+                .pressScale(onRefresh, enabled = !refreshing).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Text(if (refreshing) "刷新中" else "↻ 刷新", color = colors.onSurface,
+                    style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            repeat(7) { offset ->
+                val date = monday.plusDays(offset.toLong())
+                val selected = date == selectedDate
+                val entry = weekAgendas[offset]
+                val hasAgenda = entry.courses.isNotEmpty() || entry.exams.isNotEmpty()
+                val ink = if (selected) colors.onPrimary else colors.onSurface
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                    .background(if (selected) colors.primary else Color.Transparent)
+                    .selectable(selected = selected, role = Role.Button, onClick = { onSelectDate(date) })
+                    .semantics { contentDescription = "${date.monthValue}月${date.dayOfMonth}日，${entry.courses.size}门课程，${entry.exams.size}场考试" }
+                    .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("一二三四五六日"[offset].toString(), color = ink, style = MaterialTheme.typography.labelSmall)
+                    Text(date.dayOfMonth.toString(), color = ink,
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Box(Modifier.size(4.dp).background(if (hasAgenda) ink else Color.Transparent, CircleShape))
                 }
             }
         }
-        CampusCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程",
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试",
-                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(4.dp))
-                if (agenda.courses.isEmpty()) {
-                    HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
-                } else agenda.courses.forEachIndexed { index, course ->
-                    if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .6f))
-                    val time = "%02d:%02d–%02d:%02d".format(course.start.hour, course.start.minute, course.end.hour, course.end.minute)
-                    val future = selectedDate == today && course.date.atTime(course.start).isAfter(now)
-                    val next = if (future) Countdown.until(now, course.date.atTime(course.start)) else ""
-                    val info = listOf(time, course.sectionLabel, course.location, next).filter { it.isNotBlank() }.joinToString(" · ")
-                    val label = if (future && agenda.courses.firstOrNull { it.date.atTime(it.start).isAfter(now) } == course) "下一节" else "课程"
-                    HeroLine(label, course.title, info, onOpenTimetable)
-                }
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = .7f))
-                if (agenda.exams.isEmpty()) {
-                    HeroLine("考试", if (s.hasExamData) "当天无考试" else "暂无考试记录", "", onOpenExam)
-                } else agenda.exams.forEachIndexed { index, exam ->
-                    if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .6f))
-                    val countdown = exam.window()?.start?.takeIf { selectedDate == today && it.isAfter(now) }?.let { Countdown.until(now, it) }.orEmpty()
-                    val info = listOf(exam.time, exam.place, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" }.orEmpty(), countdown)
-                        .filter { it.isNotBlank() }.joinToString(" · ")
-                    HeroLine("考试", exam.name.ifBlank { "未命名考试" }, info, onOpenExam)
-                }
-                if (s.syncDays != null && s.syncDays >= 7) {
-                    Text("课表 · ${s.syncDays} 天前同步", color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
-                }
-            }
+        HorizontalDivider(color = colors.outlineVariant.copy(alpha = .72f))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程",
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试",
+                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f).campusSurface().pressScale(onOpenTimetable).padding(12.dp)) {
-                Text(if (selectedDate == today) "今日课程" else "所选日期课程", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                Text("${agenda.courses.size} 门 · ${agenda.courses.firstOrNull()?.title ?: if (s.hasCourseData) "当天没课" else "未导入"}",
-                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            Column(Modifier.weight(1f).campusSurface().pressScale(onOpenNetAuth).padding(12.dp)) {
-                Text("校园网", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                Text(when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" },
-                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                    color = if (netOnline == false) colors.error else colors.primary)
-            }
+        if (agenda.courses.isEmpty()) {
+            HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
+        } else agenda.courses.forEachIndexed { index, course ->
+            if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
+            val time = "%02d:%02d–%02d:%02d".format(course.start.hour, course.start.minute, course.end.hour, course.end.minute)
+            val future = selectedDate == today && course.date.atTime(course.start).isAfter(now)
+            val next = if (future) Countdown.until(now, course.date.atTime(course.start)) else ""
+            val info = listOf(time, course.sectionLabel, course.location, next).filter { it.isNotBlank() }.joinToString(" · ")
+            val label = if (future && agenda.courses.firstOrNull { it.date.atTime(it.start).isAfter(now) } == course) "下一节" else "课程"
+            HeroLine(label, course.title, info, onOpenTimetable)
         }
+        if (agenda.exams.isEmpty()) {
+            HeroLine("考试", if (s.hasExamData) "当天无考试" else "暂无考试记录", "", onOpenExam)
+        } else agenda.exams.forEachIndexed { index, exam ->
+            if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
+            val countdown = exam.window()?.start?.takeIf { selectedDate == today && it.isAfter(now) }?.let { Countdown.until(now, it) }.orEmpty()
+            val info = listOf(exam.time, exam.place, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" }.orEmpty(), countdown)
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            HeroLine("考试", exam.name.ifBlank { "未命名考试" }, info, onOpenExam)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            HeroStatChip(if (selectedDate == today) "今日" else "所选日", "${agenda.courses.size} 门课", onClick = onOpenTimetable)
+            HeroStatChip("校园网", when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" },
+                valueColor = if (netOnline == false) colors.error else colors.onSurface, onClick = onOpenNetAuth)
+            if (s.syncDays != null && s.syncDays >= 7) HeroStatChip("课表", "${s.syncDays} 天前")
+        }
+        agenda.courses.firstOrNull()?.let {
+            Text("首节 · %02d:%02d %s".format(it.start.hour, it.start.minute, it.title),
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun HeroStatChip(label: String, value: String, valueColor: Color = MaterialTheme.colorScheme.onSurface, onClick: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.clip(CircleShape).background(colors.primary.copy(alpha = .09f))
+        .then(if (onClick != null) Modifier.pressScale(onClick) else Modifier)
+        .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.width(5.dp))
+        Text(value, color = valueColor, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
     }
 }
 
