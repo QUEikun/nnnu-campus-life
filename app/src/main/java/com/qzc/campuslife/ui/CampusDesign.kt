@@ -58,14 +58,14 @@ internal fun CampusMark(route: String, modifier: Modifier = Modifier, bare: Bool
 
 @Composable
 internal fun HeroLine(label: String, title: String, timing: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).pressScale(onClick).heightIn(min = 48.dp).padding(vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).pressScale(onClick).heightIn(min = 48.dp).padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(55.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+        Text(label, Modifier.width(44.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         Column(Modifier.weight(1f)) {
             Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             if (timing.isNotEmpty()) AnimatedContent(timing,
                 transitionSpec = { fadeIn(tween(MotionTiming.duration(160))) togetherWith fadeOut(tween(MotionTiming.duration(100))) },
-                label = "countdown") { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) }
+                label = "countdown") { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
         }
         Text("›", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
     }

@@ -714,7 +714,7 @@ private fun HomeScreen(
             state = scroll,
             modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
             contentPadding = PaddingValues(top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bottom = bottomInset),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
                 Row(
@@ -761,7 +761,7 @@ private fun HomeScreen(
 
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SectionLabel("常用服务")
@@ -773,7 +773,7 @@ private fun HomeScreen(
                         modifier = Modifier
                             .clip(MaterialTheme.shapes.small)
                             .pressScale({ editing = true })
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -956,19 +956,19 @@ private fun HeroCard(
         }
     }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    Column(Modifier.fillMaxWidth().officialHeroSurface().padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().officialHeroSurface().padding(horizontal = 15.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).pressScale({ datePicker = true })) {
                 Text("${selectedDate.year} 年 ${selectedDate.monthValue} 月 ${selectedDate.dayOfMonth} 日 ▾",
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
-                Text(weekLabel, color = colors.onSurface, style = MaterialTheme.typography.headlineSmall,
+                Text(weekLabel, color = colors.onSurface, style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold)
             }
             if (selectedDate != today) TextButton(onClick = { onSelectDate(today) }) { Text("今天") }
             Box(Modifier.clip(CircleShape).background(colors.primary.copy(alpha = .09f))
-                .pressScale(onRefresh, enabled = !refreshing).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                .pressScale(onRefresh, enabled = !refreshing).padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Text(if (refreshing) "刷新中" else "↻ 刷新", color = colors.onSurface,
                     style = MaterialTheme.typography.labelLarge)
             }
@@ -984,7 +984,7 @@ private fun HeroCard(
                     .background(if (selected) colors.primary else Color.Transparent)
                     .selectable(selected = selected, role = Role.Button, onClick = { onSelectDate(date) })
                     .semantics { contentDescription = "${date.monthValue}月${date.dayOfMonth}日，${entry.courses.size}门课程，${entry.exams.size}场考试" }
-                    .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    .heightIn(min = 44.dp).padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("一二三四五六日"[offset].toString(), color = ink, style = MaterialTheme.typography.labelSmall)
                     Text(date.dayOfMonth.toString(), color = ink,
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -1002,15 +1002,15 @@ private fun HeroCard(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(colors.primary.copy(alpha = .09f))
                     .border(1.dp, colors.primary.copy(alpha = .14f), RoundedCornerShape(14.dp))
-                    .pressScale(onOpenTimetable).padding(horizontal = 13.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .pressScale(onOpenTimetable).padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("下一节课", color = colors.primary, style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text(countdown, color = colors.primary, style = MaterialTheme.typography.labelSmall)
                 }
-                Text(nextCourse.title, color = colors.onSurface, style = MaterialTheme.typography.titleMedium,
+                Text(nextCourse.title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val dateText = if (nextCourse.date == today) "" else "%d月%d日".format(nextCourse.date.monthValue, nextCourse.date.dayOfMonth)
                 Text(listOf(dateText, timeLabel, nextCourse.location).filter { it.isNotBlank() }.joinToString(" · "),
@@ -1037,7 +1037,14 @@ private fun HeroCard(
         } else agenda.exams.forEachIndexed { index, exam ->
             if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
             val countdown = exam.window()?.start?.takeIf { selectedDate == today && it.isAfter(now) }?.let { Countdown.until(now, it) }.orEmpty()
-            val info = listOf(exam.time, exam.place, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" }.orEmpty(), countdown)
+            // The selected date is already shown in the calendar. Omit only its exact
+            // repeated date prefix for recognized same-day exams; keep other text intact.
+            val window = exam.window()
+            val displayTime = if (window != null && window.start.toLocalDate() == selectedDate &&
+                (window.end == null || window.end.toLocalDate() == selectedDate)) {
+                exam.time.removePrefix(selectedDate.toString()).trimStart()
+            } else exam.time
+            val info = listOf(displayTime, exam.place, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" }.orEmpty(), countdown)
                 .filter { it.isNotBlank() }.joinToString(" · ")
             HeroLine("考试", exam.name.ifBlank { "未命名考试" }, info, onOpenExam)
         }
@@ -1062,19 +1069,19 @@ private fun HeroCourseTimelineRow(course: Occurrence, next: Boolean, onClick: ()
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).pressScale(onClick)
-            .heightIn(min = 52.dp).padding(vertical = 6.dp),
+            .heightIn(min = 48.dp).padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.width(52.dp)) {
+        Column(Modifier.width(48.dp)) {
             Text("%02d:%02d".format(course.start.hour, course.start.minute),
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface)
             Text("%02d:%02d".format(course.end.hour, course.end.minute),
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
-        Box(Modifier.width(3.dp).height(32.dp).clip(RoundedCornerShape(2.dp))
+        Box(Modifier.width(3.dp).height(27.dp).clip(RoundedCornerShape(2.dp))
             .background(colors.primary.copy(alpha = if (next) .95f else .50f)))
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 7.dp)) {
             Text(course.title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val info = listOf(course.sectionLabel, course.location).filter { it.isNotBlank() }.joinToString(" · ")
@@ -1091,7 +1098,7 @@ private fun HeroStatChip(label: String, value: String, valueColor: Color = Mater
     val colors = MaterialTheme.colorScheme
     Row(Modifier.clip(CircleShape).background(colors.primary.copy(alpha = .09f))
         .then(if (onClick != null) Modifier.pressScale(onClick) else Modifier)
-        .padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
         Spacer(Modifier.width(5.dp))
         Text(value, color = valueColor, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
