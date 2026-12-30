@@ -75,6 +75,7 @@ import com.qzc.campuslife.data.EduStore
 import com.qzc.campuslife.data.IcsParser
 import com.qzc.campuslife.data.IcsStore
 import com.qzc.campuslife.data.Occurrence
+import com.qzc.campuslife.data.SemesterStore
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
@@ -101,6 +102,8 @@ fun TimetableScreen(
     var semesterStart by remember { mutableStateOf(IcsStore.semesterStart(ctx)) }
     var week by remember { mutableIntStateOf(currentWeekOf(semesterStart)) }
     var showStartDialog by remember { mutableStateOf(false) }
+    var showSemesterManager by remember { mutableStateOf(false) }
+    var semesterList by remember { mutableStateOf(runCatching { SemesterStore.entries(ctx) }.getOrNull()) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showMore by rememberSaveable { mutableStateOf(false) }
     var page by rememberSaveable { mutableStateOf(if (autoOpenLogin) PAGE_LOGIN else PAGE_GRID) }
@@ -131,6 +134,19 @@ fun TimetableScreen(
 
     var occurrences by remember { mutableStateOf(buildAll(semesterStart)) }
 
+    fun reloadSemester(resetWeek: Boolean = true) {
+        semesterStart = IcsStore.semesterStart(ctx)
+        occurrences = buildAll(semesterStart)
+        semesterList = runCatching { SemesterStore.entries(ctx) }.getOrNull()
+        if (resetWeek) week = currentWeekOf(semesterStart)
+        DataHooks.afterTimetableChanged(ctx)
+    }
+
+    fun showImportError(error: Throwable) {
+        ctx.feedback(Touch.Error)
+        Toast.makeText(ctx, error.message ?: "课表保存失败", Toast.LENGTH_LONG).show()
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -151,19 +167,16 @@ fun TimetableScreen(
 
         val icsText = if (bytes.size < 8_000_000) String(bytes, Charsets.UTF_8) else ""
         if (icsText.contains("BEGIN:VCALENDAR", ignoreCase = true)) {
-            IcsStore.saveIcs(ctx, icsText)
-            occurrences = buildAll(semesterStart)
-            DataHooks.afterTimetableChanged(ctx)
-            Toast.makeText(ctx, "已导入 ${occurrences.size} 节课", Toast.LENGTH_SHORT).show()
+            runCatching { IcsStore.saveIcs(ctx, icsText) }.onSuccess {
+                reloadSemester()
+                Toast.makeText(ctx, "已导入 ${occurrences.size} 节课", Toast.LENGTH_SHORT).show()
+            }.onFailure(::showImportError)
             return@rememberLauncherForActivityResult
         }
 
-        runCatching { EduFileParser.parse(name, bytes) }
+        runCatching { EduFileParser.parse(name, bytes).also { EduStore.save(ctx, it) } }
             .onSuccess { courses ->
-                EduStore.save(ctx, courses)
-                occurrences = buildAll(semesterStart)
-                week = currentWeekOf(semesterStart)
-                DataHooks.afterTimetableChanged(ctx)
+                reloadSemester()
                 Toast.makeText(ctx, "已导入 ${courses.size} 门课", Toast.LENGTH_SHORT).show()
             }
             .onFailure { e ->
@@ -187,29 +200,47 @@ fun TimetableScreen(
             ) { page = PAGE_LOGIN }
         }
 
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                val current = semesterList?.let { (active, list) -> list.firstOrNull { it.id == active } }
+                Text(current?.title ?: "当前学期", style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("第一周周一：$semesterStart",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = {
+                runCatching { SemesterStore.entries(ctx) }.onSuccess {
+                    semesterList = it
+                    showSemesterManager = true
+                }.onFailure(::showImportError)
+            }) { Text("切换学期") }
+        }
+
         if (page == PAGE_LOGIN) {
             EduImportScreen(
                 modifier = Modifier.weight(1f),
                 onDismiss = { page = PAGE_GRID; onLoginFinished(false) },
                 onImported = { courses ->
-                    EduStore.save(ctx, courses)
-                    occurrences = buildAll(semesterStart)
-                    week = currentWeekOf(semesterStart)
-                    page = PAGE_GRID
-                    DataHooks.afterTimetableChanged(ctx)
-                    Toast.makeText(ctx, "已导入 ${courses.size} 门课，课表与提醒已更新", Toast.LENGTH_SHORT).show()
-                    onLoginFinished(true)
+                    runCatching { EduStore.save(ctx, courses) }.onSuccess {
+                        reloadSemester()
+                        page = PAGE_GRID
+                        Toast.makeText(ctx, "已导入 ${courses.size} 门课，课表与提醒已更新", Toast.LENGTH_SHORT).show()
+                        onLoginFinished(true)
+                    }.onFailure {
+                        showImportError(it)
+                        onLoginFinished(false)
+                    }
                 }
             )
             return@Column
         }
 
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            Text(
-                "学期第 1 周周一：$semesterStart",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+
 
             WeekRail(current = week.coerceIn(1, 25), onWeekChange = { if (week != it) ctx.feedback(Touch.Select); week = it })
 
@@ -308,18 +339,28 @@ fun TimetableScreen(
         }
     }
 
+    val semesters = semesterList
+    if (showSemesterManager && semesters != null) {
+        SemesterManagerDialog(
+            activeId = semesters.first,
+            entries = semesters.second,
+            onDismiss = { showSemesterManager = false },
+            onChanged = { reloadSemester() }
+        )
+    }
+
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
             title = { Text("清空已存课表？") },
-            text = { Text("只删本机存的课表数据，账号密码保留。清完可以去「教务登录」重抓一次。") },
+            text = { Text("只清空当前学期的教务课表，ICS 数据及账号密码保留。清空前会自动备份，其他学期不受影响。") },
             confirmButton = {
                 TextButton(onClick = {
-                    EduStore.clear(ctx)
-                    occurrences = buildAll(semesterStart)
-                    DataHooks.afterTimetableChanged(ctx)
-                    showClearConfirm = false
-                    Toast.makeText(ctx, "课表已清空", Toast.LENGTH_SHORT).show()
+                    runCatching { EduStore.clear(ctx) }.onSuccess {
+                        reloadSemester(resetWeek = false)
+                        showClearConfirm = false
+                        Toast.makeText(ctx, "教务课表已清空，备份已保留", Toast.LENGTH_SHORT).show()
+                    }.onFailure(::showImportError)
                 }) { Text("清空") }
             },
             dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("取消") } }
@@ -331,12 +372,10 @@ fun TimetableScreen(
             initial = semesterStart,
             onDismiss = { showStartDialog = false },
             onConfirm = { date ->
-                semesterStart = date
-                IcsStore.saveSemesterStart(ctx, date)
-                occurrences = buildAll(date)
-                week = currentWeekOf(date)
-                DataHooks.afterTimetableChanged(ctx)
-                showStartDialog = false
+                runCatching { IcsStore.saveSemesterStart(ctx, date) }.onSuccess {
+                    reloadSemester()
+                    showStartDialog = false
+                }.onFailure(::showImportError)
             }
         )
     }
@@ -669,14 +708,14 @@ private fun SemesterDialog(initial: LocalDate, onDismiss: () -> Unit, onConfirm:
         title = { Text("学期第 1 周的周一") },
         text = {
             Column {
-                Text("格式：2026-09-07", style = MaterialTheme.typography.bodySmall)
+                Text("格式：2026-09-07（必须是周一）", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true)
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 val d = runCatching { LocalDate.parse(text.trim()) }.getOrNull()
-                if (d != null) onConfirm(d)
+                if (d != null && d.dayOfWeek.value == 1) onConfirm(d)
             }) { Text("确定") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
@@ -685,7 +724,7 @@ private fun SemesterDialog(initial: LocalDate, onDismiss: () -> Unit, onConfirm:
 
 private fun currentWeekOf(start: LocalDate): Int {
     val days = ChronoUnit.DAYS.between(start, LocalDate.now())
-    return (days / 7).toInt() + 1
+    return if (days in 0L..174L) (days / 7).toInt() + 1 else 1
 }
 
 

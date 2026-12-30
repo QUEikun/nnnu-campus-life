@@ -42,6 +42,7 @@ object ReminderCenter {
     const val TYPE_EXAM = "exam"
     const val TYPE_PARCEL = "parcel"
     const val TYPE_NET = "netauth"
+    const val TYPE_STUDY = "study_tasks"
 
     fun ensureChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -87,10 +88,11 @@ object ReminderCenter {
             TYPE_EXAM -> "exam"
             TYPE_NET -> "netauth"
             TYPE_PARCEL -> "parcel"
+            TYPE_STUDY -> "study_tasks"
             else -> "timetable"
         }
         return PendingIntent.getActivity(
-            ctx, 7,
+            ctx, if (type == TYPE_STUDY) 8 else 7,
             Intent(ctx, MainActivity::class.java)
                 .putExtra("do", route)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
@@ -187,6 +189,7 @@ object ReminderCenter {
             .putString(KEY_BEFORE_MINS, "[]")
             .putString(KEY_EXAM_DAYS, "[]")
             .apply()
+        StudyTaskStore.disableReminders(ctx)
         return count
     }
 
@@ -242,6 +245,7 @@ object ReminderCenter {
             }
 
             ParcelMemoStore.scheduleReminders(ctx)
+            StudyTaskStore.scheduleReminders(ctx)
         }
     }
 
@@ -281,6 +285,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val type = intent.getStringExtra("type") ?: ReminderCenter.TYPE_CLASS
         val title = intent.getStringExtra("title") ?: "校园提醒"
         val body = intent.getStringExtra("body") ?: ""
+        if (type == ReminderCenter.TYPE_STUDY && !StudyTaskStore.isCurrentAlarm(context, id)) return
         ReminderCenter.showNotification(context, id, type, title, body)
     }
 }

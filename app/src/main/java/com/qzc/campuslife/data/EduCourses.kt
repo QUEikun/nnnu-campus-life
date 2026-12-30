@@ -68,10 +68,7 @@ object EduStore {
                 }
             )
         }
-        IcsStore.prefs(ctx).edit()
-            .putString(KEY, arr.toString())
-            .putLong(KEY_UPDATED, System.currentTimeMillis())
-            .apply()
+        SemesterStore.replaceImport(ctx, edu = arr.toString())
     }
 
     /** 上次导入/抓取课表的时间（毫秒），从未导入为 0 */
@@ -99,7 +96,7 @@ object EduStore {
     }
 
     fun clear(ctx: Context) {
-        IcsStore.prefs(ctx).edit().remove(KEY).remove(KEY_UPDATED).apply()
+        SemesterStore.clearEdu(ctx)
     }
 
     /**

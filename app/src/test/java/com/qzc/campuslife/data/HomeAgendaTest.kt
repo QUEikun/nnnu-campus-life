@@ -26,4 +26,9 @@ class HomeAgendaTest {
         assertEquals(setOf(future, spanning), homeDayAgenda(jan, emptyList(), exams).exams.toSet())
         assertTrue(homeDayAgenda(jan.plusDays(1), emptyList(), exams).exams.isEmpty())
     }
+    @Test fun selectsUpcomingCourseAcrossDatesAndExcludesAlreadyStarted() {
+        assertEquals(a, nextHomeCourse(listOf(b, a), dec.atTime(7, 45)))
+        assertEquals(b, nextHomeCourse(listOf(b, a), dec.atTime(8, 0)))
+        assertNull(nextHomeCourse(listOf(a, b), jan.atTime(10, 0)))
+    }
 }

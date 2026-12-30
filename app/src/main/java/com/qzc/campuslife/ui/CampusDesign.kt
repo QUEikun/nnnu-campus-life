@@ -41,6 +41,9 @@ internal fun CampusMark(route: String, modifier: Modifier = Modifier, bare: Bool
         "netauth" -> R.drawable.campus_netauth
         "hot" -> R.drawable.campus_hot
         "alipay" -> R.drawable.campus_alipay
+        "study_tasks" -> R.drawable.campus_study
+        "campus_map" -> R.drawable.campus_map
+        "electricity" -> R.drawable.campus_electricity
         else -> R.drawable.campus_info
     }
     val tint = colors.primary

@@ -20,15 +20,20 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -119,6 +124,8 @@ import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,6 +138,7 @@ import com.qzc.campuslife.data.CampusNetAuth
 import com.qzc.campuslife.data.Occurrence
 import com.qzc.campuslife.data.Countdown
 import com.qzc.campuslife.data.homeDayAgenda
+import com.qzc.campuslife.data.nextHomeCourse
 import com.qzc.campuslife.data.window
 import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.EduStore
@@ -177,6 +185,20 @@ fun CampusApp(
             var route by rememberSaveable { mutableStateOf("home") }
             var parcelTarget by remember { mutableStateOf<String?>(null) }
             var fromProfile by rememberSaveable { mutableStateOf(false) }
+            var zoomRoute by remember { mutableStateOf<String?>(null) }
+            var zoomOrigin by remember { mutableStateOf(TransformOrigin.Center) }
+            var transitionBounds by remember { mutableStateOf<Rect?>(null) }
+            val homeScroll = rememberLazyListState()
+            fun openFromCard(next: String, bounds: Rect) {
+                val area = transitionBounds
+                zoomOrigin = if (area == null || area.width <= 0f || area.height <= 0f) TransformOrigin.Center
+                else TransformOrigin(
+                    ((bounds.center.x - area.left) / area.width).coerceIn(0f, 1f),
+                    ((bounds.center.y - area.top) / area.height).coerceIn(0f, 1f)
+                )
+                zoomRoute = next
+                route = next
+            }
             fun returnToParent() {
                 route = if (fromProfile) "profile" else "home"
                 fromProfile = false
@@ -189,6 +211,7 @@ fun CampusApp(
             LaunchedEffect(quickAction) {
                 val act = quickAction ?: return@LaunchedEffect
                 fromProfile = false
+                zoomRoute = null
                 when {
                     act == "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else route = "hotconf"
                     act == "alipay" -> openAlipayPay(ctx)
@@ -203,6 +226,9 @@ fun CampusApp(
                     act == "refresh_exam" -> route = "exam_login"
                     act == "netauth" -> route = "netauth"
                     act == "info" -> route = "info"
+                    act == "study_tasks" -> route = "study_tasks"
+                    act == "campus_map" -> route = "campus_map"
+                    act == "electricity" -> route = "electricity"
                 }
                 onQuickActionConsumed()
             }
@@ -227,15 +253,26 @@ fun CampusApp(
             }
             val showBottomBar = route in listOf("home", "timetable", "exam", "profile") && !fromProfile
             val backdrop = rememberGlassBackdrop()
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().onGloballyPositioned { transitionBounds = it.boundsInRoot() }) {
             AnimatedContent(
                 targetState = route,
                 modifier = Modifier.fillMaxSize()
                     .recordGlassBackdrop(backdrop, showBottomBar && route == "home")
                     .padding(bottom = if (showBottomBar && route != "home") 82.dp else 0.dp),
                 transitionSpec = {
-                    fadeIn(tween(MotionTiming.duration(MotionTiming.pageEnter))) togetherWith
-                        fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
+                    val enter = MotionTiming.duration(320)
+                    val exit = MotionTiming.duration(250)
+                    when {
+                        MotionTiming.animationsEnabled() && initialState == "home" && targetState == zoomRoute ->
+                            (scaleIn(tween(enter), initialScale = .48f, transformOrigin = zoomOrigin) +
+                                fadeIn(tween(enter))) togetherWith fadeOut(tween(180))
+                        MotionTiming.animationsEnabled() && targetState == "home" && initialState == zoomRoute ->
+                            fadeIn(tween(enter)) togetherWith
+                                (scaleOut(tween(exit), targetScale = .48f, transformOrigin = zoomOrigin) +
+                                    fadeOut(tween(exit)))
+                        else -> fadeIn(tween(MotionTiming.duration(MotionTiming.pageEnter))) togetherWith
+                            fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
+                    }
                 },
                 label = "routeTransition"
             ) { target ->
@@ -248,7 +285,9 @@ fun CampusApp(
                         lockEnabled = on
                         prefs.edit().putBoolean("lock_enabled", on).apply()
                     },
-                    onOpen = { route = it },
+                    onOpen = { zoomRoute = null; route = it },
+                    onOpenService = ::openFromCard,
+                    scrollState = homeScroll,
                     selectedDate = LocalDate.parse(selectedDayIso),
                     onSelectDate = { selectedDayIso = it.toString() },
                     refreshing = homeRefreshing,
@@ -278,6 +317,9 @@ fun CampusApp(
                 }
                 "netauth" -> FeaturePage("校园网", { returnToParent() }) { NetAuthScreen() }
                 "info" -> FeaturePage("校历与速查", { route = "home" }) { CampusInfoScreen() }
+                "study_tasks", "study_tasks_add" -> FeaturePage("作业与待办", { returnToParent() }) { StudyTasksScreen(initialAdd = target == "study_tasks_add") }
+                "campus_map" -> FeaturePage("校园地图", { returnToParent() }) { CampusMapScreen() }
+                "electricity" -> FeaturePage("宿舍电费", { returnToParent() }) { DormElectricityScreen() }
                 "hotconf" -> FeaturePage("热水小程序", { returnToParent() }) {
                     HotWaterConfigScreen(onBack = { returnToParent() })
                 }
@@ -295,6 +337,7 @@ fun CampusApp(
                     if (route != next) {
                         parcelTarget = null
                         fromProfile = false
+                        zoomRoute = null
                         route = next
                     }
                 }
@@ -425,7 +468,10 @@ private val allFeatures = listOf(
     HomeEntry("netauth", "校园网", "教室 / 图书馆认证"),
     HomeEntry("hot", "热水澡", "拉起云闪付小程序"),
     HomeEntry("alipay", "支付宝付款码", "直接跳到付款码"),
-    HomeEntry("info", "校历与速查", "教学周 · 常用网址")
+    HomeEntry("info", "校历与速查", "教学周 · 常用网址"),
+    HomeEntry("study_tasks", "作业与待办", "课程任务 · 截止提醒"),
+    HomeEntry("campus_map", "校园地图", "五校区 · 地点搜索"),
+    HomeEntry("electricity", "宿舍电费", "电费入口 · 待接入")
 )
 
 /** 大标题旁边轮着显示的小语录，点一下换一条 */
@@ -508,7 +554,9 @@ private fun HomeScreen(
     onSelectDate: (LocalDate) -> Unit,
     refreshing: Boolean,
     onRefreshLocal: () -> Unit,
-    bottomInset: androidx.compose.ui.unit.Dp = 0.dp
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
+    onOpenService: ((String, Rect) -> Unit)? = null,
+    scrollState: LazyListState = rememberLazyListState()
 ) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -561,11 +609,14 @@ private fun HomeScreen(
         }
     }
     LaunchedEffect(Unit) { refreshQuote(force = false) }
-    val open: (String) -> Unit = { route ->
+    fun open(route: String, bounds: Rect? = null) {
+        fun page(next: String) {
+            if (bounds != null && onOpenService != null) onOpenService(next, bounds) else onOpen(next)
+        }
         when (route) {
-            "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else onOpen("hotconf")
+            "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else page("hotconf")
             "alipay" -> openAlipayPay(ctx)
-            else -> onOpen(route)
+            else -> page(route)
         }
     }
     val quick = quickIds.mapNotNull { id -> allFeatures.firstOrNull { it.route == id } }
@@ -586,7 +637,7 @@ private fun HomeScreen(
         )
     }
 
-    val scroll = rememberLazyListState()
+    val scroll = scrollState
     val pageColor = MaterialTheme.colorScheme.background
     Box(Modifier.fillMaxSize().drawWithCache {
         // The status-bar safe area remains fixed; blend the moving content into it
@@ -626,6 +677,7 @@ private fun HomeScreen(
                             modifier = Modifier.padding(top = 2.dp),
                             maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
+                        CampusWeatherBadge(Modifier.padding(top = 4.dp))
                     }
                     Avatar(avatarId(profilePrefs), Modifier.size(48.dp).clip(CircleShape)
                         .semantics { contentDescription = "我的，$nickname" }.pressScale({ onOpen("profile") }), nickname)
@@ -676,13 +728,15 @@ private fun HomeScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { e ->
                                 QuickTile(e, Modifier.weight(1f),
-                                    onClick = { open(e.route) }, onLongClick = { editing = true })
+                                    onClick = { bounds -> open(e.route, bounds) }, onLongClick = { editing = true })
                             }
                             repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
+
+            item { StudyTasksHome(onClick = { onOpen("study_tasks") }, modifier = Modifier.fillMaxWidth(), onAdd = { onOpen("study_tasks_add") }) }
 
             if (rest.isNotEmpty()) {
                 item { SectionLabel("更多服务") }
@@ -881,6 +935,32 @@ private fun HeroCard(
             }
         }
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = .72f))
+        val nextCourse = if (selectedDate == today) nextHomeCourse(s.courses, now) else null
+        if (nextCourse != null) {
+            val start = nextCourse.date.atTime(nextCourse.start)
+            val countdown = if (java.time.Duration.between(now, start).toSeconds() < 60)
+                "不到 1 分钟后" else Countdown.until(now, start)
+            val timeLabel = "%02d:%02d–%02d:%02d".format(nextCourse.start.hour, nextCourse.start.minute,
+                nextCourse.end.hour, nextCourse.end.minute)
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(colors.primary.copy(alpha = .09f))
+                    .border(1.dp, colors.primary.copy(alpha = .14f), RoundedCornerShape(14.dp))
+                    .pressScale(onOpenTimetable).padding(horizontal = 13.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("下一节课", color = colors.primary, style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(countdown, color = colors.primary, style = MaterialTheme.typography.labelSmall)
+                }
+                Text(nextCourse.title, color = colors.onSurface, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val dateText = if (nextCourse.date == today) "" else "%d月%d日".format(nextCourse.date.monthValue, nextCourse.date.dayOfMonth)
+                Text(listOf(dateText, timeLabel, nextCourse.location).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程",
                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -891,12 +971,8 @@ private fun HeroCard(
             HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
         } else agenda.courses.forEachIndexed { index, course ->
             if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
-            val time = "%02d:%02d–%02d:%02d".format(course.start.hour, course.start.minute, course.end.hour, course.end.minute)
-            val future = selectedDate == today && course.date.atTime(course.start).isAfter(now)
-            val next = if (future) Countdown.until(now, course.date.atTime(course.start)) else ""
-            val info = listOf(time, course.sectionLabel, course.location, next).filter { it.isNotBlank() }.joinToString(" · ")
-            val label = if (future && agenda.courses.firstOrNull { it.date.atTime(it.start).isAfter(now) } == course) "下一节" else "课程"
-            HeroLine(label, course.title, info, onOpenTimetable)
+            val isNext = nextCourse?.let { it.date == course.date && it.start == course.start && it.title == course.title } ?: false
+            HeroCourseTimelineRow(course, isNext, onOpenTimetable)
         }
         if (agenda.exams.isEmpty()) {
             HeroLine("考试", if (s.hasExamData) "当天无考试" else "暂无考试记录", "", onOpenExam)
@@ -913,11 +989,41 @@ private fun HeroCard(
                 valueColor = if (netOnline == false) colors.error else colors.onSurface, onClick = onOpenNetAuth)
             if (s.syncDays != null && s.syncDays >= 7) HeroStatChip("课表", "${s.syncDays} 天前")
         }
-        agenda.courses.firstOrNull()?.let {
-            Text("首节 · %02d:%02d %s".format(it.start.hour, it.start.minute, it.title),
-                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2,
-                overflow = TextOverflow.Ellipsis)
+        if (selectedDate == today && agenda.courses.isNotEmpty()) {
+            val remaining = agenda.courses.count { it.date.atTime(it.start).isAfter(now) }
+            Text(if (remaining == 0) "今天的课程均已开始" else "今天还有 %d 节课未开始".format(remaining),
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+/** Clear daily timeline: clock, quiet accent indicator, title and actual classroom. */
+@Composable
+private fun HeroCourseTimelineRow(course: Occurrence, next: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).pressScale(onClick)
+            .heightIn(min = 52.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.width(52.dp)) {
+            Text("%02d:%02d".format(course.start.hour, course.start.minute),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface)
+            Text("%02d:%02d".format(course.end.hour, course.end.minute),
+                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
+        Box(Modifier.width(3.dp).height(32.dp).clip(RoundedCornerShape(2.dp))
+            .background(colors.primary.copy(alpha = if (next) .95f else .50f)))
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(course.title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val info = listOf(course.sectionLabel, course.location).filter { it.isNotBlank() }.joinToString(" · ")
+            if (info.isNotBlank()) Text(info, color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (next) Text("下一节", color = colors.primary, style = MaterialTheme.typography.labelSmall)
+        else Text("›", color = colors.onSurfaceVariant, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -969,11 +1075,13 @@ internal fun ReminderSettingsCard() {
         examDays = ReminderCenter.selectedExamDays(ctx)
     }
 
-    val activeCount = listOf(classOn, examOn, netOn).count { it }
+    val studyCount = rememberStudyTasks().count { !it.completed && it.remindMinutes != null }
+    val activeCount = listOf(classOn, examOn, netOn, studyCount > 0).count { it }
     val summary = when {
         activeCount == 0 -> "已全部关闭 · 点开设置提示时间"
         else -> buildString {
             append("已开启 $activeCount 项")
+            if (studyCount > 0) append(" · 待办 " + studyCount + " 项")
             if (classOn && classMins.isNotEmpty()) append(" · 课前 ${classMins.joinToString("/")} 分")
             if (examOn && examDays.isNotEmpty())
                 append(" · 考试 ${examDays.joinToString("/") { if (it == 0L) "当天" else "${it}天" }}")
@@ -1167,7 +1275,7 @@ internal fun ReminderSettingsCard() {
 private fun QuickTile(
     e: HomeEntry,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+    onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit = {}
 ) {
     val label = when (e.route) {
@@ -1176,18 +1284,12 @@ private fun QuickTile(
         "exam" -> "考试"
         else -> e.title
     }
-    Row(modifier.heightIn(min = 72.dp).campusSurface()
-        .pressScaleCombined(onClick, onLongClick).padding(horizontal = 10.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        CampusMark(e.route, Modifier.size(38.dp))
-        Spacer(Modifier.width(9.dp))
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(e.subtitle, style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
+    var bounds by remember { mutableStateOf<Rect?>(null) }
+    DawnServiceCard(
+        route = e.route, title = label, subtitle = e.subtitle,
+        modifier = modifier.onGloballyPositioned { bounds = it.boundsInRoot() },
+        onClick = { onClick(bounds) }, onLongClick = onLongClick
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

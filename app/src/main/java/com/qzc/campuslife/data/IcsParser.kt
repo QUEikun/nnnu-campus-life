@@ -29,10 +29,7 @@ object IcsStore {
     fun loadIcs(ctx: Context): String = prefs(ctx).getString(KEY_ICS, "") ?: ""
 
     fun saveIcs(ctx: Context, text: String) {
-        prefs(ctx).edit()
-            .putString(KEY_ICS, text)
-            .putLong(KEY_ICS_UPDATED, System.currentTimeMillis())
-            .apply()
+        SemesterStore.replaceImport(ctx, ics = text)
     }
 
     fun lastIcsUpdated(ctx: Context): Long = prefs(ctx).getLong(KEY_ICS_UPDATED, 0L)
@@ -50,7 +47,7 @@ object IcsStore {
     }
 
     fun saveSemesterStart(ctx: Context, date: LocalDate) {
-        prefs(ctx).edit().putString(KEY_START, date.toString()).apply()
+        SemesterStore.changeStart(ctx, date)
     }
 }
 
