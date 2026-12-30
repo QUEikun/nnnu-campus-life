@@ -40,11 +40,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.qzc.campuslife.ui.CampusButton as Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.qzc.campuslife.ui.CampusOutlinedButton as OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -371,7 +371,7 @@ private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier:
     val byCell = weekCourses.groupBy { it.date.dayOfWeek.value to Bell.blockOfLabel(it.sectionLabel)?.no }
     val today = LocalDate.now()
 
-    Column(modifier.glass()) {
+    Column(modifier.campusSurface()) {
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 6.dp)) {
             Box(Modifier.width(42.dp))
             for (d in 1..7) {

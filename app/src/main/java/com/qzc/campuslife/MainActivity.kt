@@ -27,7 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.Button
+import com.qzc.campuslife.ui.CampusButton as Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -283,12 +283,12 @@ private val BrandLight = lightColorScheme(
     primaryContainer = Color(0xFFD7E5F2), onPrimaryContainer = Color(0xFF213B54),
     secondary = Color(0xFF365D73), onSecondary = Color.White,
     tertiary = Color(0xFF855331), onTertiary = Color.White,
-    background = Color(0xFFF4F5F8), onBackground = Color(0xFF1B2027),
+    background = Color(0xFFF5F5F3), onBackground = Color(0xFF1B2027),
     surface = Color(0xFFFFFFFF), onSurface = Color(0xFF1B2027),
-    surfaceVariant = Color(0xFFE7EAF0), onSurfaceVariant = Color(0xFF505A67),
+    surfaceVariant = Color(0xFFE9EAE7), onSurfaceVariant = Color(0xFF505A67),
     surfaceContainer = Color(0xFFF1F2F5), surfaceContainerHigh = Color(0xFFEAECF0),
     surfaceContainerHighest = Color(0xFFE7EAF0),
-    outline = Color(0xFF718077), outlineVariant = Color(0xFFCFD6DF)
+    outline = Color(0xFF718077), outlineVariant = Color(0xFFDADDD8)
 )
 
 private val BrandDark = darkColorScheme(
@@ -297,7 +297,7 @@ private val BrandDark = darkColorScheme(
     secondary = Color(0xFFADCEE4), onSecondary = Color(0xFF173647),
     tertiary = Color(0xFFF0B68D), onTertiary = Color(0xFF462B17),
     background = Color(0xFF15171C), onBackground = Color(0xFFEDF0F5),
-    surface = Color(0xFF20232A), onSurface = Color(0xFFEDF0F5),
+    surface = Color(0xFF202226), onSurface = Color(0xFFEDF0F5),
     surfaceVariant = Color(0xFF2A3039), onSurfaceVariant = Color(0xFFBDC5D0),
     surfaceContainer = Color(0xFF242A33), surfaceContainerHigh = Color(0xFF2B3038),
     surfaceContainerHighest = Color(0xFF303640),
@@ -305,9 +305,9 @@ private val BrandDark = darkColorScheme(
 )
 
 private val CampusShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(26.dp)
+    extraSmall = RoundedCornerShape(4.dp), small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(20.dp)
 )
 
 @Composable

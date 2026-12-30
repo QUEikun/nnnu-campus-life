@@ -12,24 +12,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 
-/** Shared timings keep screen, card, and touch feedback on the same rhythm. */
+/** Short, interruptible transitions; honor the system's reduced-motion setting. */
 object MotionTiming {
-    const val pageEnter = 240
-    const val pageExit = 140
-
+    const val pageEnter = 180
+    const val pageExit = 120
     private var reducedForDevice = false
-
-    val richGlass: Boolean get() = !reducedForDevice
 
     fun configure(context: Context) {
         reducedForDevice = Build.VERSION.SDK_INT <= 28 ||
@@ -40,65 +40,65 @@ object MotionTiming {
     fun duration(millis: Int): Int = if (animationsEnabled()) millis else 0
 }
 
-/** Soft touch compression with a spring on release; no opaque ripple over the card. */
+/** Native key travel: small downward displacement and a controlled spring return.
+ * Interaction concept reference: DawnUI Key Press. Independently implemented in Compose.
+ */
+@Composable
+internal fun Modifier.keyTravel(source: MutableInteractionSource, enabled: Boolean = true): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val animate = MotionTiming.animationsEnabled()
+    val travel by animateFloatAsState(
+        targetValue = if (enabled && pressed && animate) 1f else 0f,
+        animationSpec = if (!animate) tween(0)
+            else if (pressed) tween(80)
+            else spring(dampingRatio = 0.88f, stiffness = 650f),
+        label = "keyTravel"
+    )
+    return this.graphicsLayer {
+        translationY = travel * 1.5.dp.toPx()
+        scaleX = 1f - travel * .012f
+        scaleY = 1f - travel * .012f
+    }
+}
+
+@Composable
+private fun Modifier.touchSurface(source: MutableInteractionSource, enabled: Boolean = true): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val ink = MaterialTheme.colorScheme.onSurface
+    return this.keyTravel(source, enabled).background(
+        when {
+            enabled && pressed -> ink.copy(alpha = .07f)
+            enabled && focused -> ink.copy(alpha = .05f)
+            else -> Color.Transparent
+        }
+    )
+}
+
+/** Keep click semantics, state feedback and touch vibration without decorative bounce. */
 @Composable
 fun Modifier.pressScale(onClick: () -> Unit, enabled: Boolean = true): Modifier {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    val s by animateFloatAsState(
-        targetValue = if (pressed && MotionTiming.animationsEnabled()) 0.979f else 1f,
-        animationSpec = if (!MotionTiming.animationsEnabled()) tween(0)
-        else if (pressed) spring(dampingRatio = 0.82f, stiffness = 540f)
-        else spring(dampingRatio = 0.58f, stiffness = 360f),
-        label = "pressScale"
+    val ctx = LocalContext.current
+    val source = remember { MutableInteractionSource() }
+    return this.touchSurface(source, enabled).clickable(
+        interactionSource = source,
+        indication = null,
+        enabled = enabled,
+        role = Role.Button,
+        onClick = { ctx.feedback(Touch.Tap); onClick() }
     )
-    return this
-        .graphicsLayer { scaleX = s; scaleY = s }
-        .background(if (pressed) Color.White.copy(alpha=.09f) else Color.Transparent)
-        .clickable(
-            interactionSource = src,
-            indication = null,
-            enabled = enabled,
-            onClick = { ctx.feedback(Touch.Tap); onClick() }
-        )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.pressScaleCombined(onClick: () -> Unit, onLongClick: () -> Unit): Modifier {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val src = remember { MutableInteractionSource() }
-    val pressed by src.collectIsPressedAsState()
-    val s by animateFloatAsState(
-        targetValue = if (pressed && MotionTiming.animationsEnabled()) 0.979f else 1f,
-        animationSpec = if (!MotionTiming.animationsEnabled()) tween(0)
-        else if (pressed) spring(dampingRatio = 0.82f, stiffness = 540f)
-        else spring(dampingRatio = 0.58f, stiffness = 360f),
-        label = "pressScaleCombined"
+    val ctx = LocalContext.current
+    val source = remember { MutableInteractionSource() }
+    return this.touchSurface(source).combinedClickable(
+        interactionSource = source,
+        indication = null,
+        role = Role.Button,
+        onClick = { ctx.feedback(Touch.Tap); onClick() },
+        onLongClick = { ctx.feedback(Touch.Hold); onLongClick() }
     )
-    return this
-        .graphicsLayer { scaleX = s; scaleY = s }
-        .background(if (pressed) Color.White.copy(alpha=.09f) else Color.Transparent)
-        .combinedClickable(
-            interactionSource = src,
-            indication = null,
-            onClick = { ctx.feedback(Touch.Tap); onClick() },
-            onLongClick = { ctx.feedback(Touch.Hold); onLongClick() }
-        )
 }
-
-
-@Composable
-internal fun Modifier.homeEntrance(delayMs: Int): Modifier {
-    if (!MotionTiming.animationsEnabled()) return this
-    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(durationMillis = 280, delayMillis = delayMs))
-    }
-    return this.graphicsLayer {
-        alpha = progress.value
-        translationY = (1f - progress.value) * 10.dp.toPx()
-    }
-}
-

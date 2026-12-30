@@ -28,7 +28,7 @@ internal fun campusTopColor() = lerp(MaterialTheme.colorScheme.background, Mater
 
 @Composable
 internal fun CampusCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.glass(),content = content)
+    Column(modifier.campusSurface(),content = content)
 }
 
 @Composable
@@ -43,12 +43,8 @@ internal fun CampusMark(route: String, modifier: Modifier = Modifier) {
         "alipay" -> R.drawable.campus_alipay
         else -> R.drawable.campus_info
     }
-    val tint = when (route) {
-        "parcel", "exam" -> colors.tertiary
-        "alipay", "netauth" -> colors.secondary
-        else -> colors.primary
-    }
-    Box(modifier.clip(MaterialTheme.shapes.medium).background(lerp(colors.surface, tint, .12f)),
+    val tint = colors.primary
+    Box(modifier.clip(MaterialTheme.shapes.small).background(colors.surfaceVariant),
         contentAlignment = Alignment.Center) {
         Icon(painterResource(icon), null, Modifier.fillMaxSize(.58f), tint = tint)
     }
@@ -56,9 +52,9 @@ internal fun CampusMark(route: String, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun HeroLine(label: String, title: String, timing: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).pressScale(onClick),
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).pressScale(onClick).heightIn(min = 48.dp).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.padding(end = 12.dp), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
+        Text(label, Modifier.width(55.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         Column(Modifier.weight(1f)) {
             Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             if (timing.isNotEmpty()) AnimatedContent(timing,

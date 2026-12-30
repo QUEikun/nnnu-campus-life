@@ -35,11 +35,7 @@ internal enum class CampusPalette(val id: String, val title: String, val light: 
             primaryContainer = container,
             onPrimaryContainer = if (darkMode) accent else light,
             secondary = accent,
-            onSecondary = if (darkMode) Color(0xFF17191E) else Color.White,
-            surfaceVariant = lerp(base.surface, accent, .10f),
-            surfaceContainer = lerp(base.surface, accent, .08f),
-            surfaceContainerHigh = lerp(base.surface, accent, .12f),
-            surfaceContainerHighest = lerp(base.surface, accent, .16f)
+            onSecondary = if (darkMode) Color(0xFF17191E) else Color.White
         )
     }
 }

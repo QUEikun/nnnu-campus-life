@@ -1,9 +1,5 @@
 package com.qzc.campuslife.ui
 
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -51,13 +47,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import com.qzc.campuslife.ui.CampusButton as Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.qzc.campuslife.ui.CampusOutlinedButton as OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -101,7 +96,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlin.math.roundToInt
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -152,7 +146,7 @@ fun CampusApp(
 
     // Android 15 起 targetSdk 35 强制 edge-to-edge，必须自己让开状态栏/挖孔/底部手势条
     // 背景铺满整窗（连状态栏、导航条区域一起），内容再按 safeDrawing 内缩，避免边上一道色差
-    GlassBackground {
+    CampusBackground {
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             LockGate(lockEnabled) {
             var route by rememberSaveable { mutableStateOf("home") }
@@ -503,15 +497,15 @@ private fun HomeScreen(
                     OutlinedButton(
                         onClick = { showRefresh = false; onOpen("timetable_login") },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("📚 刷新课表") }
+                    ) { Text("刷新课表") }
                     OutlinedButton(
                         onClick = { showRefresh = false; onOpen("exam_login") },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("📝 刷新考试") }
+                    ) { Text("刷新考试") }
                     Button(
                         onClick = { showRefresh = false; onRefreshBoth() },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("↻ 两个都刷新") }
+                    ) { Text("刷新课表和考试") }
                 }
             },
             confirmButton = {
@@ -524,72 +518,23 @@ private fun HomeScreen(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = scroll,
-            modifier = Modifier.fillMaxSize()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithCache {
-                    val height = 28.dp.toPx()
-                    val mask = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = height)
-                    onDrawWithContent {
-                        drawContent()
-                        if (scroll.canScrollBackward) {
-                            drawRect(mask, size = Size(size.width, height), blendMode = BlendMode.DstIn)
-                        }
-                    }
-                }
-                .padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().homeEntrance(0).padding(top = 16.dp),
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "校园生活",
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(Modifier.width(8.dp))
 
-                        }
-                        AnimatedContent(
-                            targetState = quote,
-                            transitionSpec = {
-                                fadeIn(tween(MotionTiming.duration(300))) togetherWith
-                                        fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
-                            },
-                            label = "quote"
-                        ) { item ->
-                            Column(
-                                Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) { refreshQuote(force = true) }
-                                    .padding(top = 4.dp, end = 8.dp, bottom = 2.dp)
-                            ) {
-                                Text(
-                                    "「${item.text}」",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
-                                if (attribution.isNotBlank()) {
-                                    Text(
-                                        "— $attribution",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
                         }
                         Text(
                             stats?.let { it.greeting + " · 南宁师范大学" } ?: "南宁师范大学",
@@ -605,8 +550,8 @@ private fun HomeScreen(
 
             item {
                 if (stats == null) {
-                    Box(Modifier.fillMaxWidth().height(280.dp).clip(MaterialTheme.shapes.extraLarge)
-                        .glass(primary = true), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(168.dp)
+                        .campusSurface(primary = true), contentAlignment = Alignment.Center) {
                         Text("正在读取周历…", color = MaterialTheme.colorScheme.onSurface)
                     }
                 } else HeroCard(
@@ -621,29 +566,76 @@ private fun HomeScreen(
             }
 
             item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
+                    Text("每日一言", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, end = 12.dp))
+                    Box(Modifier.weight(1f)) {
+                        AnimatedContent(
+                            targetState = quote,
+                            transitionSpec = {
+                                fadeIn(tween(MotionTiming.duration(300))) togetherWith
+                                        fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
+                            },
+                            label = "quote"
+                        ) { item ->
+                            Column(
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { refreshQuote(force = true) }
+                                    .padding(top = 4.dp, end = 8.dp, bottom = 2.dp)
+                            ) {
+                                Text(
+                                    item.text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
+                                if (attribution.isNotBlank()) {
+                                    Text(
+                                        "— $attribution",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SectionLabel("常用")
+                    SectionLabel("常用服务")
                     Spacer(Modifier.weight(1f))
                     Text(
                         "自定义",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                            .clip(MaterialTheme.shapes.small)
                             .pressScale({ editing = true })
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                     )
                 }
             }
 
             item {
-                Column(Modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    quick.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CampusCard(Modifier.fillMaxWidth()) {
+                    quick.chunked(2).forEachIndexed { index, row ->
+                        if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             row.forEach { e ->
                                 QuickTile(
                                     e,
@@ -659,11 +651,12 @@ private fun HomeScreen(
             }
 
             if (rest.isNotEmpty()) {
-                item { SectionLabel("一点就走") }
+                item { SectionLabel("更多服务") }
 
                 item {
-                    Column(Modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        rest.forEach { e ->
+                    CampusCard(Modifier.fillMaxWidth()) {
+                        rest.forEachIndexed { index, e ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(start = 56.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             LiteRow(
                                 e,
                                 onClick = { open(e.route) },
@@ -725,14 +718,14 @@ private fun HomeScreen(
 private fun SectionLabel(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.titleLarge,
+        style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(top = 2.dp)
     )
 }
 
-/** 顶部渐变大卡：各数据项独立跳转，空白区域不响应点击。 */
+/** 日程摘要：各数据项独立跳转，空白区域不响应点击。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroCard(
@@ -748,17 +741,14 @@ private fun HeroCard(
     val exam = display.rows.homeExam(display.now)
     val today = display.now.toLocalDate()
     val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
-    Box(modifier.fillMaxWidth().homeEntrance(45).glass(primary = true)) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(modifier.fillMaxWidth().campusSurface(primary = true)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("${today.year} 年 ${today.monthValue} 月", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                    Text(s.weekLine, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    Text("${today.monthValue}月${today.dayOfMonth}日", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(s.weekLine, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                 }
-                Box(Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = .09f))
-                    .pressScale(onRefresh).padding(horizontal = 14.dp, vertical = 9.dp)) {
-                    Text("↻  刷新", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
-                }
+                OutlinedButton(onClick = onRefresh) { Text("刷新") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 repeat(7) { offset ->
@@ -775,6 +765,7 @@ private fun HeroCard(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             HeroLine("下一节", s.nextClass, s.nextClassCountdown, onOpenTimetable)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .60f))
             HeroLine("距考试", exam?.item?.name?.ifBlank { "未命名考试" } ?: "近期无考试",
                 exam?.countdown(display.now).orEmpty(), onOpenExam)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -782,7 +773,7 @@ private fun HeroCard(
                 StatChip("校园网", when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" }, onClick = onOpenNetAuth)
                 if (s.syncDays != null && s.syncDays >= 7) StatChip("课表", "${s.syncDays} 天前")
             }
-            Text("首节 · ${s.firstClass}", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
+            Text("首节 · ${s.firstClass}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -802,14 +793,14 @@ internal fun ReminderSettingsCard() {
     val headerInteraction = remember { MutableInteractionSource() }
     val headerPressed by headerInteraction.collectIsPressedAsState()
     val headerTint by animateFloatAsState(
-        targetValue = if (headerPressed) 0.085f else 0.025f,
+        targetValue = if (headerPressed) 0.065f else 0f,
         animationSpec = tween(MotionTiming.duration(120)),
         label = "reminderHeaderPress"
     )
     val cancelInteraction = remember { MutableInteractionSource() }
     val cancelPressed by cancelInteraction.collectIsPressedAsState()
     val cancelTint by animateFloatAsState(
-        targetValue = if (cancelPressed) 0.14f else 0.07f,
+        targetValue = if (cancelPressed) 0.10f else 0f,
         animationSpec = tween(MotionTiming.duration(120)),
         label = "cancelReminderPress"
     )
@@ -922,10 +913,10 @@ internal fun ReminderSettingsCard() {
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically(tween(MotionTiming.duration(250))) +
-                        fadeIn(tween(MotionTiming.duration(250))),
-                exit = shrinkVertically(tween(MotionTiming.duration(185))) +
-                        fadeOut(tween(MotionTiming.duration(185)))
+                enter = expandVertically(tween(MotionTiming.duration(180))) +
+                        fadeIn(tween(MotionTiming.duration(140))),
+                exit = shrinkVertically(tween(MotionTiming.duration(150))) +
+                        fadeOut(tween(MotionTiming.duration(100)))
             ) {
                 Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                     Text(
@@ -1020,8 +1011,8 @@ internal fun ReminderSettingsCard() {
 private fun StatChip(label: String, value: String, onClick: (() -> Unit)? = null) {
     Row(
         Modifier
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha=.08f))
+            .clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .then(if (onClick != null) Modifier.pressScale(onClick) else Modifier)
             .animateContentSize(tween(MotionTiming.duration(210)))
             .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1046,12 +1037,16 @@ private fun QuickTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {}
 ) {
-    Column(modifier.glass()
-        .pressScaleCombined(onClick, onLongClick).padding(14.dp)) {
-        CampusMark(e.route, Modifier.size(38.dp))
-        Spacer(Modifier.height(10.dp))
-        Text(e.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(e.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(modifier.heightIn(min = 80.dp).clip(MaterialTheme.shapes.small)
+        .pressScaleCombined(onClick, onLongClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        CampusMark(e.route, Modifier.size(30.dp))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(e.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, maxLines = 2)
+            Spacer(Modifier.height(2.dp))
+            Text(e.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        }
     }
 }
 
@@ -1061,12 +1056,12 @@ private fun LiteRow(e: HomeEntry, onClick: () -> Unit, onLongClick: () -> Unit =
     Row(
         Modifier
             .fillMaxWidth()
-            .glass()
             .pressScaleCombined(onClick, onLongClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CampusMark(e.route, Modifier.size(38.dp))
+        CampusMark(e.route, Modifier.size(32.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(e.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
             Text(
@@ -1253,9 +1248,8 @@ private fun FeaturePage(title: String, onBack: () -> Unit, content: @Composable 
         ) {
             Box(
                 Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .size(48.dp)
+                    .clip(MaterialTheme.shapes.small)
                     .pressScale(onBack),
                 contentAlignment = Alignment.Center
             ) {
@@ -1268,9 +1262,9 @@ private fun FeaturePage(title: String, onBack: () -> Unit, content: @Composable 
             }
             Text(
                 title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 12.dp)
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 4.dp)
             )
         }
         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)

@@ -92,7 +92,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
     val notifyOn=remember(refreshTick) { ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled() }
     LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(15.dp)) {
         item("personal") {
-            Row(Modifier.fillMaxWidth().glass(primary=true).padding(20.dp),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().campusSurface(primary=true).padding(20.dp),verticalAlignment=Alignment.CenterVertically) {
                 Avatar(id,Modifier.size(64.dp))
                 Column(Modifier.padding(start=16.dp)) {
                     Text("同学",style=MaterialTheme.typography.headlineSmall)
