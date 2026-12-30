@@ -63,6 +63,8 @@ import android.os.Looper
 
 class MainActivity : ComponentActivity() {
 
+    private val refreshRatePolicy = RefreshRatePolicy(this)
+
     /** 桌面小部件 / 长按快捷方式带进来的动作：hot / alipay / parcel / timetable */
     private var quickAction by mutableStateOf<String?>(null)
 
@@ -218,6 +220,7 @@ class MainActivity : ComponentActivity() {
     /** 改过「常用」顺序后，回到前台就把长按菜单重排一遍；同时触发一次数据重读 */
     override fun onResume() {
         super.onResume()
+        refreshRatePolicy.start()
         pushShortcuts()
         refreshTick++
     }
@@ -268,7 +271,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        refreshRatePolicy.stop()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        refreshRatePolicy.stop()
         pendingAuth?.let { netHandler.removeCallbacks(it) }
         netCallback?.let { cb ->
             runCatching {

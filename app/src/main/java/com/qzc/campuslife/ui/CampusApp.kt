@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -54,6 +55,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -121,6 +125,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlin.math.roundToInt
 import kotlin.math.abs
+import kotlin.random.Random
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
@@ -157,6 +162,7 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** 首页 → 功能页的简单路由 */
@@ -178,9 +184,13 @@ fun CampusApp(
     }
 
     // Android 15 起 targetSdk 35 强制 edge-to-edge，必须自己让开状态栏/挖孔/底部手势条
-    // 背景铺满整窗（连状态栏、导航条区域一起），内容再按 safeDrawing 内缩，避免边上一道色差
+    // The page owns the status inset, letting scroll content softly pass behind the status bar.
+    // Keep horizontal cutout and bottom system gesture insets safe.
     CampusBackground {
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        val statusInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        Box(Modifier.fillMaxSize().windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+        )) {
             LockGate(lockEnabled) {
             var route by rememberSaveable { mutableStateOf("home") }
             var parcelTarget by remember { mutableStateOf<String?>(null) }
@@ -341,6 +351,9 @@ fun CampusApp(
                     }
                 }
             }
+            StatusBarFrost(backdrop, topInset = statusInset,
+                scrolling = route == "home" && homeScroll.canScrollBackward,
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth())
             }
         }
         }
@@ -360,6 +373,21 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
     var dragPosition by remember { mutableFloatStateOf(index.toFloat()) }
     var dragMovement by remember { mutableFloatStateOf(0f) }
     var dragDirection by remember { mutableFloatStateOf(1f) }
+    // Seed once per interaction: playful variance without frame-to-frame random jitter.
+    var orbPhase by remember { mutableFloatStateOf(0f) }
+    var orbStrength by remember { mutableFloatStateOf(1f) }
+    fun seedOrb() {
+        orbPhase = Random.nextFloat() * (2f * kotlin.math.PI.toFloat())
+        orbStrength = .65f + Random.nextFloat() * .35f
+    }
+    var tapTransition by remember { mutableStateOf(false) }
+    LaunchedEffect(tapTransition, index) {
+        if (tapTransition) {
+            delay(460L)
+            tapTransition = false
+        }
+    }
+    val lensMoving = effects && (dragging || tapTransition)
 
     BoxWithConstraints(modifier.padding(5.dp).heightIn(min = 58.dp)) {
         val cell = maxWidth / tabs.size
@@ -367,40 +395,42 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
         val position by animateFloatAsState(
             targetValue = if (dragging) dragPosition else index.toFloat(),
             animationSpec = if (dragging || !effects) snap()
-                else spring(dampingRatio = .75f, stiffness = 365f),
+                else if (tapTransition) tween(335, delayMillis = 65, easing = FastOutSlowInEasing)
+                else spring(dampingRatio = .72f, stiffness = 290f),
             label = "glassLensPosition"
         )
-        // Shape morph starts first; the bulb then grows with a short delayed expansion.
-        val dropMorph by animateFloatAsState(
-            targetValue = if (dragging && effects) dragDirection else 0f,
-            animationSpec = if (!effects) snap() else if (dragging) tween(115)
-                else spring(dampingRatio = .76f, stiffness = 390f),
-            label = "glassWaterDrop"
-        )
-        val expansion by animateFloatAsState(
-            targetValue = if (dragging && effects) 1f else 0f,
-            animationSpec = if (!effects) snap() else if (dragging) tween(185, delayMillis = 40)
-                else spring(dampingRatio = .72f, stiffness = 440f),
-            label = "glassExpansion"
+        // Collapse to a tiny icon before traversing, then expand from circle to capsule on landing.
+        val compactness by animateFloatAsState(
+            targetValue = if (lensMoving) 1f else 0f,
+            animationSpec = if (!effects) snap() else if (lensMoving) tween(75, easing = FastOutSlowInEasing)
+                else spring(dampingRatio = .72f, stiffness = 270f),
+            label = "glassOrbCompact"
         )
         val glintMovement by animateFloatAsState(
-            if (dragging && effects) dragMovement else 0f,
+            if (dragging && effects) dragMovement else if (tapTransition && effects) dragDirection * .60f else 0f,
             animationSpec = if (effects) spring(dampingRatio = .82f, stiffness = 480f) else snap(),
             label = "glassDirectionalGlint"
         )
-        val factors = liquidDropFactors(dropMorph, expansion)
-        val lensWidth = (cell * factors.width).coerceAtMost(maxWidth)
-        val lensHeight = 58.dp * factors.height
-        val lensLeft = (cell * (position.coerceIn(0f, (tabs.size - 1).toFloat()) + .5f) - lensWidth / 2)
-            .coerceIn(0.dp, (maxWidth - lensWidth).coerceAtLeast(0.dp))
-        val hoverIndex = if (dragging) liquidTabIndex(dragPosition, tabs.size) else index
+        val dimensions = liquidOrbDimensions(cell.value, 58f, compactness)
+        val wobble = liquidOrbWobble(position, orbPhase, orbStrength, compactness)
+        val lensWidth = (dimensions.width * wobble.scale).dp.coerceAtMost(maxWidth)
+        val lensHeight = (dimensions.height * wobble.scale).dp
+        val lensLeft = (cell * (position.coerceIn(0f, (tabs.size - 1).toFloat()) + .5f) -
+            lensWidth / 2 + wobble.x.dp).coerceIn(0.dp, (maxWidth - lensWidth).coerceAtLeast(0.dp))
+        val hoverIndex = when {
+            dragging -> liquidTabIndex(dragPosition, tabs.size)
+            tapTransition -> liquidTabIndex(position, tabs.size)
+            else -> index
+        }
         Box(Modifier.fillMaxWidth().heightIn(min = 58.dp)
             .pointerInput(cellPx, tabs.size) {
                 detectHorizontalDragGestures(
                     onDragStart = { point ->
                         dragPosition = liquidTabPosition(point.x, cellPx, tabs.size)
                         dragMovement = 0f
-                        dragDirection = if (dragPosition >= index.toFloat()) 1f else -1f
+                        tapTransition = false
+                        seedOrb()
+                        dragDirection = if (dragPosition >= currentIndex.toFloat()) 1f else -1f
                         dragging = true
                     },
                     onHorizontalDrag = { change, delta ->
@@ -424,13 +454,28 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
                     }
                 )
             }) {
-            Box(Modifier.offset(x = lensLeft, y = (58.dp - lensHeight) / 2)
-                .width(lensWidth).height(lensHeight).padding(horizontal = 2.dp)
-                .liquidLens(dragging, glintMovement, dropMorph))
+            Box(
+                Modifier.offset(x = lensLeft, y = (58.dp - lensHeight) / 2 + wobble.y.dp)
+                    .width(lensWidth).height(lensHeight)
+                    .padding(horizontal = 2.dp * (1f - compactness.coerceIn(0f, 1f)))
+                    .liquidLens(lensMoving, glintMovement + wobble.glint),
+                contentAlignment = Alignment.Center
+            ) {
+                val iconAlpha = ((compactness - .64f) / .36f).coerceIn(0f, 1f)
+                if (iconAlpha > .01f) {
+                    val mini = Modifier.size(13.dp).graphicsLayer { alpha = iconAlpha }
+                    when (tabs[hoverIndex].first) {
+                        "home" -> Icon(Icons.Default.Home, null, mini, tint = colors.primary)
+                        "profile" -> Icon(Icons.Default.Person, null, mini, tint = colors.primary)
+                        "timetable" -> Icon(painterResource(R.drawable.campus_timetable), null, mini, tint = colors.primary)
+                        else -> Icon(painterResource(R.drawable.campus_exam), null, mini, tint = colors.primary)
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 tabs.forEachIndexed { tabIndex, (route, label) ->
                     val selected = route == selectedRoute
-                    val highlighted = tabIndex == hoverIndex
+                    val highlighted = tabIndex == hoverIndex && compactness < .64f
                     val ink by animateColorAsState(
                         if (highlighted) colors.primary else colors.onSurfaceVariant,
                         animationSpec = tween(MotionTiming.duration(130)), label = "glassTabInk"
@@ -442,7 +487,15 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
                             .keyTravel(source)
                             .selectable(selected = selected, role = Role.Tab, interactionSource = source,
                                 indication = null, onClick = {
-                                    if (!selected) { ctx.feedback(Touch.Select); onSelect(route) }
+                                    if (!selected) {
+                                        if (effects) {
+                                            seedOrb()
+                                            dragDirection = if (tabIndex > currentIndex) 1f else -1f
+                                            tapTransition = true
+                                        }
+                                        ctx.feedback(Touch.Select)
+                                        onSelect(route)
+                                    }
                                 }).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -649,26 +702,11 @@ private fun HomeScreen(
     }
 
     val scroll = scrollState
-    val pageColor = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxSize().drawWithCache {
-        // The status-bar safe area remains fixed; blend the moving content into it
-        // instead of showing a hard rectangular clipping edge at the top.
-        val height = 28.dp.toPx().coerceAtMost(size.height)
-        val fade = Brush.verticalGradient(
-            0f to pageColor, .25f to pageColor.copy(alpha = .80f),
-            1f to pageColor.copy(alpha = 0f), endY = height.coerceAtLeast(1f)
-        )
-        onDrawWithContent {
-            drawContent()
-            if (scroll.canScrollBackward && height > 0f) {
-                drawRect(fade, size = Size(size.width, height))
-            }
-        }
-    }) {
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = scroll,
             modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(bottom = bottomInset),
+            contentPadding = PaddingValues(top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bottom = bottomInset),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -1494,7 +1532,7 @@ private fun StepButton(label: String, onClick: () -> Unit) {
 /** 功能页统一外壳：圆形返回键 + 标题 */
 @Composable
 private fun FeaturePage(title: String, onBack: () -> Unit, showBack: Boolean = true, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding())) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically

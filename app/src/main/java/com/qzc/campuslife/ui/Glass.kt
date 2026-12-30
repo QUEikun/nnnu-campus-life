@@ -1,13 +1,15 @@
 package com.qzc.campuslife.ui
 
 import android.os.Build
+import android.app.ActivityManager
+import android.graphics.RuntimeShader
+import android.graphics.Shader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +22,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
@@ -31,6 +35,8 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 /** Keep the canvas neutral; only interactive surfaces get a glass treatment. */
@@ -38,10 +44,8 @@ import androidx.compose.ui.unit.dp
 internal fun CampusBackground(content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val global = LocalGlobalGlassEnabled.current
-    val foundation = if (global) Brush.verticalGradient(listOf(
-        lerp(colors.background, colors.primary, .045f), colors.background,
-        lerp(colors.background, colors.primary, .025f)
-    )) else Brush.verticalGradient(listOf(colors.background, colors.background))
+    val foundation = if (global) globalGlassBackgroundBrush()
+        else Brush.verticalGradient(listOf(colors.background, colors.background))
     Box(Modifier.fillMaxSize().background(foundation)) { content() }
 }
 
@@ -64,7 +68,10 @@ internal class GlassBackdrop(val layer: GraphicsLayer, val enabled: Boolean) {
 @Composable
 internal fun rememberGlassBackdrop(): GlassBackdrop {
     val layer = rememberGraphicsLayer()
-    val enabled = Build.VERSION.SDK_INT >= 31 && MotionTiming.animationsEnabled()
+    val context = LocalContext.current
+    val enabled = remember(context) {
+        Build.VERSION.SDK_INT >= 31 && !context.getSystemService(ActivityManager::class.java).isLowRamDevice
+    }
     return remember(layer, enabled) { GlassBackdrop(layer, enabled) }
 }
 
@@ -72,10 +79,8 @@ internal fun rememberGlassBackdrop(): GlassBackdrop {
 internal fun Modifier.recordGlassBackdrop(backdrop: GlassBackdrop, active: Boolean): Modifier {
     if (!backdrop.enabled || !active) return this
     val colors = MaterialTheme.colorScheme
-    val background = if (LocalGlobalGlassEnabled.current) Brush.verticalGradient(listOf(
-        lerp(colors.background, colors.primary, .045f), colors.background,
-        lerp(colors.background, colors.primary, .025f)
-    )) else Brush.verticalGradient(listOf(colors.background, colors.background))
+    val background = if (LocalGlobalGlassEnabled.current) globalGlassBackgroundBrush()
+        else Brush.verticalGradient(listOf(colors.background, colors.background))
     return this.onGloballyPositioned { backdrop.origin = it.positionInRoot() }
         .drawWithContent {
             backdrop.layer.record {
@@ -94,14 +99,23 @@ internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): M
     val shape = RoundedCornerShape(34.dp)
     val blur = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
+    var measured by remember { mutableStateOf(IntSize.Zero) }
     val useSample = sample && backdrop.enabled
-    val radius = with(LocalDensity.current) { 16.dp.toPx() }
-    val effect = remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
-    // Only the capsule receives a local frosted layer; content continues beneath it.
-    val surface = colors.surface.copy(alpha = if (useSample) (if (dark) .62f else .54f) else .84f)
+    val density = LocalDensity.current
+    val radius = with(density) { 7.dp.toPx() }
+    val bend = with(density) { 18.dp.toPx() }
+    val roundness = with(density) { 34.dp.toPx() }
+    val effect = remember(measured, radius, bend, roundness) {
+        createGlassRefraction(measured, radius, bend, roundness)
+    }
+    // Clear glass: reveal the locally refracted page rather than covering with milk-white.
+    val surface = colors.surface.copy(alpha = if (useSample) (if (dark) .32f else .25f) else .72f)
     val highlight = if (dark) Color.White.copy(alpha = .20f) else Color.White.copy(alpha = .95f)
     val edge = if (dark) Color.White.copy(alpha = .10f) else colors.outline.copy(alpha = .23f)
-    return this.onGloballyPositioned { origin = it.positionInRoot() }
+    return this.onGloballyPositioned {
+        origin = it.positionInRoot()
+        measured = it.size
+    }
         .shadow(5.dp, shape, clip = false)
         .clip(shape)
         .drawWithContent {
@@ -116,7 +130,7 @@ internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): M
             }
             drawRect(surface)
             drawRect(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = if (dark) .075f else .27f),
+                Color.White.copy(alpha = if (dark) .10f else .20f),
                 Color.Transparent,
                 colors.primary.copy(alpha = if (dark) .07f else .035f)
             )))
@@ -142,19 +156,20 @@ internal fun Modifier.officialHeroSurface(): Modifier {
 
 /** Moving lens: separate translucent material, specular edges and directional glint. */
 @Composable
-internal fun Modifier.liquidLens(dragging: Boolean, movement: Float, morph: Float = 0f): Modifier {
+internal fun Modifier.liquidLens(dragging: Boolean, movement: Float): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
-    val shape = remember(morph) { liquidDropShape(morph) }
-    val tint = colors.primaryContainer.copy(alpha = if (dragging) .68f else .72f)
-    val glint = Color.White.copy(alpha = if (dark) .22f else .78f)
-    val edge = colors.primary.copy(alpha = if (dragging) .28f else .15f)
+    val shape = RoundedCornerShape(percent = 50)
+    val tint = lerp(colors.surface, colors.primary, if (dragging) .24f else .17f)
+        .copy(alpha = if (dragging) .61f else .43f)
+    val glint = Color.White.copy(alpha = if (dark) .49f else .96f)
+    val edge = colors.primary.copy(alpha = if (dragging) .55f else .28f)
     return this.clip(shape)
         .drawWithContent {
             drawRect(tint)
             val x = size.width * (.5f + movement.coerceIn(-1f, 1f) * .27f)
             drawRect(Brush.radialGradient(
-                listOf(glint.copy(alpha = if (dark) .12f else .38f), Color.Transparent),
+                listOf(glint.copy(alpha = if (dark) .29f else .62f), Color.Transparent),
                 center = Offset(x, 0f),
                 radius = size.width.coerceAtLeast(1f) * .75f
             ))
@@ -162,29 +177,55 @@ internal fun Modifier.liquidLens(dragging: Boolean, movement: Float, morph: Floa
                 Color.Transparent, colors.primary.copy(alpha = .08f))))
             drawContent()
         }
-        .border(1.dp, Brush.verticalGradient(listOf(glint, edge, edge)), shape)
+        .border(if (dragging) 1.6.dp else 1.15.dp, Brush.linearGradient(listOf(glint, edge.copy(alpha = .12f), edge)), shape)
 }
 
-/** A directional water-drop outline. The tail trails drag direction; its rounded
- * capsule outline morphs continuously into the bulb & tapered liquid tail. */
-private fun liquidDropShape(signedMorph: Float) = GenericShape { size, _ ->
-    val w = size.width
-    val h = size.height
-    val r = minOf(w, h) / 2f
-    val a = kotlin.math.abs(signedMorph).coerceIn(0f, 1f)
-    val k = .5522848f
-    val tailTop = (r + (w * .53f - r) * a).coerceIn(0f, w - r)
-    fun x(px: Float): Float = if (signedMorph < 0f) w - px else px
-    val cy = h / 2f
-    val tipCtrlX = w * .14f * a
-    val tipCtrlY = cy - r * k * (1f - a * .78f)
-    val shoulderX = (r * (1f - k)) * (1f - a) + w * .34f * a
-    moveTo(x(0f), cy)
-    cubicTo(x(tipCtrlX), tipCtrlY, x(shoulderX), h * .055f * a, x(tailTop), 0f)
-    lineTo(x(w - r), 0f)
-    cubicTo(x(w - r + k * r), 0f, x(w), cy - k * r, x(w), cy)
-    cubicTo(x(w), cy + k * r, x(w - r + k * r), h, x(w - r), h)
-    lineTo(x(tailTop), h)
-    cubicTo(x(shoulderX), h - h * .055f * a, x(tipCtrlX), h - tipCtrlY, x(0f), cy)
-    close()
+/** Actual optical displacement of the recorded content beneath the nav capsule.
+ * API31-32 use the same local, light blur without the runtime shader. */
+private const val NAV_REFRACTION_SHADER = """
+    uniform shader content;
+    uniform float2 resolution;
+    uniform float radius;
+    uniform float bend;
+    half4 main(float2 p) {
+        float2 halfSize = resolution * 0.5;
+        float r = clamp(radius, 1.0, min(halfSize.x, halfSize.y));
+        float2 v = p - halfSize;
+        float2 core = halfSize - float2(r);
+        float2 q = abs(v) - core;
+        float2 exterior = max(q, float2(0.0));
+        float d = length(exterior) + min(max(q.x, q.y), 0.0) - r;
+        float edge = max(-d, 0.0);
+        float2 axis = sign(v);
+        float2 normal;
+        if (length(exterior) > 0.01) {
+            normal = normalize(exterior) * axis;
+        } else if (q.x > q.y) {
+            normal = float2(axis.x, 0.0);
+        } else {
+            normal = float2(0.0, axis.y);
+        }
+        float bevel = 1.0 - smoothstep(0.0, max(bend, 1.0), edge);
+        float2 warp = p + normal * bevel * bevel * bend * 0.8;
+        float2 lo = float2(0.5);
+        float2 hi = max(resolution - lo, lo);
+        half4 center = content.eval(clamp(warp, lo, hi));
+        half4 red = content.eval(clamp(warp + normal * bevel * 1.2, lo, hi));
+        half4 blue = content.eval(clamp(warp - normal * bevel * 1.2, lo, hi));
+        return half4(red.r, center.g, blue.b, center.a);
+    }
+"""
+
+private fun createGlassRefraction(size: IntSize, blurRadius: Float, bend: Float, radius: Float): RenderEffect {
+    val fallback = BlurEffect(blurRadius, blurRadius, TileMode.Clamp)
+    if (Build.VERSION.SDK_INT < 33 || size.width <= 1 || size.height <= 1) return fallback
+    return runCatching {
+        val shader = RuntimeShader(NAV_REFRACTION_SHADER)
+        shader.setFloatUniform("resolution", size.width.toFloat(), size.height.toFloat())
+        shader.setFloatUniform("radius", radius)
+        shader.setFloatUniform("bend", bend)
+        val refract = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content")
+        val blur = android.graphics.RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
+        android.graphics.RenderEffect.createChainEffect(refract, blur).asComposeRenderEffect()
+    }.getOrElse { fallback }
 }

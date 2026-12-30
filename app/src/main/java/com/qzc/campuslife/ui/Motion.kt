@@ -34,6 +34,7 @@ object MotionTiming {
     fun configure(context: Context) {
         reducedForDevice = Build.VERSION.SDK_INT <= 28 ||
             context.getSystemService(ActivityManager::class.java).isLowRamDevice
+        if (com.qzc.campuslife.BuildConfig.DEBUG) android.util.Log.d("CampusMotion", "enabled=" + animationsEnabled() + ", lowResource=" + reducedForDevice)
     }
 
     fun animationsEnabled(): Boolean = !reducedForDevice && ValueAnimator.areAnimatorsEnabled()

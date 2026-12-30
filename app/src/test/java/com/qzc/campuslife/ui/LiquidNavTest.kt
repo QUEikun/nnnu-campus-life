@@ -17,13 +17,23 @@ class LiquidNavTest {
         assertEquals(3, liquidTabIndex(2.95f, 4))
         assertEquals(3, liquidTabIndex(9f, 4))
     }
-    @Test fun dropMorphAndEnlargementRemainBounded() {
-        assertEquals(LiquidDropFactors(1f, 1f), liquidDropFactors(0f, 0f))
-        val shaped = liquidDropFactors(1f, 0f)
-        val expanded = liquidDropFactors(1f, 1f)
-        assertEquals(shaped, liquidDropFactors(-1f, 0f))
-        assertEquals(1.13f, shaped.width, .001f)
-        assertEquals(1.38f, expanded.width, .001f)
-        assertEquals(1.065f, expanded.height, .001f)
-        assertEquals(liquidDropFactors(1f, 1.08f), liquidDropFactors(5f, 10f))
-    }}
+    @Test fun orbShrinksToMiniIconThenExpandsIntoCapsule() {
+        assertEquals(LiquidOrbDimensions(100f, 58f), liquidOrbDimensions(100f, 58f, 0f))
+        assertEquals(LiquidOrbDimensions(24f, 24f), liquidOrbDimensions(100f, 58f, 1f))
+        val midway = liquidOrbDimensions(100f, 58f, .60f)
+        assertEquals(midway.width, midway.height, .001f)
+        org.junit.Assert.assertTrue(midway.width in 24f..58f)
+        assertEquals(LiquidOrbDimensions(24f, 24f), liquidOrbDimensions(100f, 58f, 2f))
+        assertEquals(LiquidOrbDimensions(18f, 18f), liquidOrbDimensions(18f, 58f, 1f))
+    }
+    @Test fun seededWobbleIsBoundedAndDoesNotJitterAtRest() {
+        assertEquals(LiquidOrbWobble(0f, 0f, 1f, 0f), liquidOrbWobble(1f, .45f, 1f, 0f))
+        val a = liquidOrbWobble(1.7f, .2f, 1f, 1f)
+        val b = liquidOrbWobble(1.7f, 2.2f, 1f, 1f)
+        org.junit.Assert.assertNotEquals(a, b)
+        org.junit.Assert.assertTrue(kotlin.math.abs(a.x) <= 1.71f)
+        org.junit.Assert.assertTrue(kotlin.math.abs(a.y) <= 1.26f)
+        org.junit.Assert.assertTrue(a.scale in .949f..1.051f)
+        org.junit.Assert.assertTrue(kotlin.math.abs(a.glint) <= .181f)
+    }
+}

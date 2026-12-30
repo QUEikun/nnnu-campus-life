@@ -105,7 +105,8 @@ internal fun DawnServiceCard(
     val border = if (focused) colors.primary else lerp(
         cardTop, colors.primary, if (dark) .22f else .15f
     )
-    val material = if (LocalGlobalGlassEnabled.current) {
+    val glassEnabled = LocalGlobalGlassEnabled.current
+    val material = if (glassEnabled) {
         Modifier.globalGlassMaterial(shape).then(
             if (focused) Modifier.border(1.5.dp, colors.primary, shape) else Modifier
         )
@@ -118,15 +119,17 @@ internal fun DawnServiceCard(
         modifier
             .heightIn(min = 102.dp)
             .onSizeChanged { dimensions = it }
-            .graphicsLayer {
-                cameraDistance = 900.dp.toPx()
-                rotationX = tiltX
-                rotationY = tiltY
-                translationY = travel * 1.5.dp.toPx()
-                scaleX = 1f - travel * .025f
-                scaleY = 1f - travel * .025f
-            }
-            .shadow(if (dark || pressed) 0.dp else 1.5.dp, shape, clip = false)
+            .then(if (travel > .001f || kotlin.math.abs(tiltX) > .01f || kotlin.math.abs(tiltY) > .01f) {
+                Modifier.graphicsLayer {
+                    cameraDistance = 900.dp.toPx()
+                    rotationX = tiltX
+                    rotationY = tiltY
+                    translationY = travel * 1.5.dp.toPx()
+                    scaleX = 1f - travel * .025f
+                    scaleY = 1f - travel * .025f
+                }
+            } else Modifier)
+            .shadow(if (glassEnabled || dark || pressed) 0.dp else 1.5.dp, shape, clip = false)
             .then(material)
             .combinedClickable(
                 interactionSource = source,
