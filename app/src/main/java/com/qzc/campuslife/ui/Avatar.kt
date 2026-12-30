@@ -25,6 +25,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 internal const val AVATAR_KEY = "avatar_uri"
+internal const val PROFILE_NAME_KEY = "profile_nickname"
+internal const val PROFILE_NAME_LIMIT = 24
+internal fun displayName(raw: String?): String = raw?.trim()?.takeIf { it.isNotEmpty() } ?: "同学"
+internal fun nicknameInitial(name: String): String {
+    val value = displayName(name)
+    return String(Character.toChars(value.codePointAt(0)))
+}
 private fun avatarFile(ctx: Context, id: String?): File? =
     id?.takeIf { Regex("avatar-[0-9a-f-]+\\.jpg").matches(it) }?.let { File(ctx.filesDir,it) }
 
@@ -88,7 +95,7 @@ internal fun clearAvatar(ctx: Context) = synchronized(AVATAR_KEY) {
 }
 
 @Composable
-internal fun Avatar(id: String?, modifier: Modifier = Modifier) {
+internal fun Avatar(id: String?, modifier: Modifier = Modifier, name: String = "同学") {
     val ctx=LocalContext.current
     val bitmap by produceState<Bitmap?>(null,id) {
         value=withContext(Dispatchers.IO) { avatarFile(ctx,id)?.let {
@@ -99,7 +106,7 @@ internal fun Avatar(id: String?, modifier: Modifier = Modifier) {
     Box(modifier.clip(CircleShape).background(colors.primaryContainer),contentAlignment=Alignment.Center) {
         Crossfade(bitmap,animationSpec=tween(MotionTiming.duration(160)),label="avatar") { pic ->
             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
-                if(pic==null) Text("同",color=colors.onPrimaryContainer,style=MaterialTheme.typography.titleLarge)
+                if(pic==null) Text(nicknameInitial(name),color=colors.onPrimaryContainer,style=MaterialTheme.typography.titleLarge)
                 else Image(pic.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
             }
         }

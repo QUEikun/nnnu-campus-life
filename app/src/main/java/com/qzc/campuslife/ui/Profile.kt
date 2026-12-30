@@ -37,6 +37,20 @@ internal fun avatarId(prefs: SharedPreferences): String? {
 }
 
 @Composable
+internal fun profileName(prefs: SharedPreferences): String {
+    var name by remember(prefs) { mutableStateOf(displayName(prefs.getString(PROFILE_NAME_KEY, null))) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+            if (key == PROFILE_NAME_KEY) name = displayName(p.getString(PROFILE_NAME_KEY, null))
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        name = displayName(prefs.getString(PROFILE_NAME_KEY, null))
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return name
+}
+
+@Composable
 private fun SettingRow(title:String, detail:String, onClick:()->Unit) {
     Row(Modifier.fillMaxWidth().pressScale(onClick).heightIn(min=52.dp).padding(horizontal=16.dp,vertical=9.dp),
         verticalAlignment=Alignment.CenterVertically) {
@@ -65,6 +79,8 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
     val ctx=LocalContext.current
     val prefs=remember { IcsStore.prefs(ctx) }
     val id=avatarId(prefs)
+    val nickname = profileName(prefs)
+    var nicknameDraft by rememberSaveable { mutableStateOf("") }
     val palette = LocalCampusPalette.current
     val scope=rememberCoroutineScope()
     var enabled by remember { mutableStateOf(prefs.getBoolean(TOUCH_ENABLED,true)) }
@@ -72,6 +88,10 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
     var account by remember(refreshTick) { mutableStateOf(prefs.getString(KEY_USER,"").orEmpty()) }
     var dialog by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    fun editNickname() {
+        nicknameDraft = prefs.getString(PROFILE_NAME_KEY, "").orEmpty()
+        dialog = "昵称"
+    }
     fun updateAvatar(job:()->Unit) {
         if(busy) return
         busy=true
@@ -92,15 +112,16 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
     val notifyOn=remember(refreshTick) { ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled() }
     LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(15.dp)) {
         item("personal") {
-            Row(Modifier.fillMaxWidth().campusSurface(primary=true).padding(20.dp),verticalAlignment=Alignment.CenterVertically) {
-                Avatar(id,Modifier.size(64.dp))
-                Column(Modifier.padding(start=16.dp)) {
-                    Text("同学",style=MaterialTheme.typography.headlineSmall)
-                    Text("个人设置 · 仅保存在本机",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth().campusSurface(primary=true).pressScale({ editNickname() }).padding(20.dp),verticalAlignment=Alignment.CenterVertically) {
+                Avatar(id,Modifier.size(64.dp),nickname)
+                Column(Modifier.weight(1f).padding(start=16.dp)) {
+                    Text(nickname,style=MaterialTheme.typography.headlineSmall,maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text("点击修改昵称 · 仅保存在本机",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         item("image") { Group("个人信息") {
+            SettingRow("自定义昵称",nickname) { editNickname() }
             SettingRow("设置图像",if(busy) "正在处理图像…" else "从系统相册选择并居中裁剪") {
                 if(!busy) picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
@@ -155,7 +176,35 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
             SettingRow("恢复外观与触感默认设置","默认头像、开启震动、中档强度") { if(!busy) dialog="默认设置" }
         } }
     }
-    if (dialog == "主题") {
+    if (dialog == "昵称") {
+        AlertDialog(
+            onDismissRequest = { dialog = "" },
+            title = { Text("自定义昵称") },
+            text = {
+                OutlinedTextField(
+                    value = nicknameDraft,
+                    onValueChange = { value ->
+                        val clean = value.filterNot { it.isISOControl() }
+                        if (clean.codePointCount(0, clean.length) <= PROFILE_NAME_LIMIT) nicknameDraft = clean
+                    },
+                    label = { Text("昵称") }, placeholder = { Text("同学") },
+                    supportingText = { Text("最多 ${PROFILE_NAME_LIMIT} 个字符，留空恢复默认") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val value = nicknameDraft.trim()
+                    val editor = prefs.edit()
+                    if (value.isEmpty()) editor.remove(PROFILE_NAME_KEY) else editor.putString(PROFILE_NAME_KEY, value)
+                    editor.apply()
+                    ctx.feedback(Touch.Success)
+                    dialog = ""
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = "" }) { Text("取消") } }
+        )
+    } else if (dialog == "主题") {
         CampusThemePicker { dialog = "" }
     } else if(dialog.isNotEmpty()) AlertDialog(onDismissRequest={ dialog="" },title={Text(when(dialog) {
         "头像"->"清除头像？";"账号"->"退出本机登录？";"默认设置"->"恢复外观与触感默认设置？";else->dialog

@@ -58,6 +58,10 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import com.qzc.campuslife.ui.CampusButton as Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +76,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -117,12 +122,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.qzc.campuslife.LockGate
 import com.qzc.campuslife.R
 import com.qzc.campuslife.data.CampusNetAuth
+import com.qzc.campuslife.data.Occurrence
 import com.qzc.campuslife.data.Countdown
+import com.qzc.campuslife.data.homeDayAgenda
+import com.qzc.campuslife.data.window
 import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.EduStore
 import com.qzc.campuslife.data.ExamItem
-import com.qzc.campuslife.data.countdown
-import com.qzc.campuslife.data.homeExam
 import com.qzc.campuslife.data.ExamStore
 import com.qzc.campuslife.data.IcsParser
 import com.qzc.campuslife.data.IcsStore
@@ -132,7 +138,8 @@ import com.qzc.campuslife.data.QuoteStore
 import com.qzc.campuslife.data.ReminderCenter
 import com.qzc.campuslife.widget.CampusWidgets
 import java.time.LocalDate
-import java.time.LocalDateTime
+import java.time.Instant
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
@@ -163,15 +170,12 @@ fun CampusApp(
             LockGate(lockEnabled) {
             var route by rememberSaveable { mutableStateOf("home") }
             var parcelTarget by remember { mutableStateOf<String?>(null) }
-            /** 「两个都刷新」时，第一项抓完后自动接第二个登录页 */
-            var pendingRefresh by remember { mutableStateOf<String?>(null) }
             var fromProfile by rememberSaveable { mutableStateOf(false) }
             fun returnToParent() {
                 route = if (fromProfile) "profile" else "home"
                 fromProfile = false
             }
             BackHandler(enabled = route != "home") {
-                pendingRefresh = null
                 returnToParent()
             }
 
@@ -179,7 +183,6 @@ fun CampusApp(
             LaunchedEffect(quickAction) {
                 val act = quickAction ?: return@LaunchedEffect
                 fromProfile = false
-                pendingRefresh = null
                 when {
                     act == "hot" -> if (hotWaterReady(ctx)) openHotWater(ctx) else route = "hotconf"
                     act == "alipay" -> openAlipayPay(ctx)
@@ -200,8 +203,21 @@ fun CampusApp(
 
             // Keep the last snapshot while the returning page refreshes, including after an import.
             var homeSnapshot by remember { mutableStateOf<HomeStats?>(null) }
-            LaunchedEffect(route, refreshTick) {
-                if (route == "home") homeSnapshot = withContext(Dispatchers.Default) { homeStats(ctx) }
+            var homeReload by remember { mutableIntStateOf(0) }
+            var lastReload by remember { mutableIntStateOf(0) }
+            var homeRefreshing by remember { mutableStateOf(false) }
+            var selectedDayIso by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+            LaunchedEffect(route, refreshTick, homeReload) {
+                if (route == "home") {
+                    homeRefreshing = true
+                    try {
+                        homeSnapshot = withContext(Dispatchers.IO) { homeStats(ctx) }
+                        if (homeReload != lastReload) {
+                            lastReload = homeReload
+                            Toast.makeText(ctx, "已刷新本地课表和考试；教务同步请到对应页面登录", Toast.LENGTH_SHORT).show()
+                        }
+                    } finally { homeRefreshing = false }
+                }
             }
             val showBottomBar = route in listOf("home", "timetable", "exam", "profile") && !fromProfile
             val backdrop = rememberGlassBackdrop()
@@ -227,9 +243,11 @@ fun CampusApp(
                         prefs.edit().putBoolean("lock_enabled", on).apply()
                     },
                     onOpen = { route = it },
-                    onRefreshBoth = {
-                        pendingRefresh = "exam_login"
-                        route = "timetable_login"
+                    selectedDate = LocalDate.parse(selectedDayIso),
+                    onSelectDate = { selectedDayIso = it.toString() },
+                    refreshing = homeRefreshing,
+                    onRefreshLocal = {
+                        if (!homeRefreshing) { homeRefreshing = true; homeReload++ }
                     }
                 )
                 "profile" -> FeaturePage("我的", { route = "home" }, showBack = false) {
@@ -242,40 +260,22 @@ fun CampusApp(
                     ParcelScreen(autoOpen = parcelTarget) { parcelTarget = null }
                 }
                 "timetable", "timetable_login" -> FeaturePage("课表", {
-                    pendingRefresh = null
                     returnToParent()
                 }, showBack = target != "timetable" || fromProfile) {
-                    TimetableScreen(
-                        autoOpenLogin = target == "timetable_login",
-                        onLoginFinished = { ok ->
-                            val next = pendingRefresh
-                            pendingRefresh = null
-                            if (ok && next != null) route = next
-                        }
-                    )
+                    TimetableScreen(autoOpenLogin = target == "timetable_login")
                 }
-                "exam", "exam_login" -> FeaturePage("考试报名", {
-                    pendingRefresh = null
-                    returnToParent()
-                }, showBack = target != "exam" || fromProfile) {
-                    ExamScreen(
-                        autoOpenLogin = target == "exam_login",
-                        onLoginFinished = { ok ->
-                            val next = pendingRefresh
-                            pendingRefresh = null
-                            if (ok && next != null) route = next
-                            else if (ok && next == null) {
-                                Toast.makeText(ctx, "考试安排已刷新", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    )
+                "exam", "exam_login" -> FeaturePage("考试报名", { returnToParent() },
+                    showBack = target != "exam" || fromProfile) {
+                    ExamScreen(autoOpenLogin = target == "exam_login") { ok ->
+                        if (ok) Toast.makeText(ctx, "考试安排已刷新", Toast.LENGTH_SHORT).show()
+                    }
                 }
                 "netauth" -> FeaturePage("校园网", { returnToParent() }) { NetAuthScreen() }
                 "info" -> FeaturePage("校历与速查", { route = "home" }) { CampusInfoScreen() }
                 "hotconf" -> FeaturePage("热水小程序", { returnToParent() }) {
                     HotWaterConfigScreen(onBack = { returnToParent() })
                 }
-                else -> HomeScreen(lockEnabled, homeSnapshot, {}, { route = it }, {})
+                else -> HomeScreen(lockEnabled, homeSnapshot, {}, { route = it }, LocalDate.parse(selectedDayIso), { selectedDayIso = it.toString() }, homeRefreshing, { homeReload++ })
                 }
             }
             if (showBottomBar) {
@@ -287,7 +287,6 @@ fun CampusApp(
                         .floatingGlass(backdrop, sample = route == "home")
                 ) { next ->
                     if (route != next) {
-                        pendingRefresh = null
                         parcelTarget = null
                         fromProfile = false
                         route = next
@@ -413,20 +412,16 @@ private fun saveHidden(ctx: Context, ids: List<String>) {
 /** 首页顶部要显示的几个数：第几周、今天几节课、下一节课、最近一场考试、同步新鲜度 */
 private data class HomeStats(
     val greeting: String,
-    val weekLine: String,
-    val todayCount: Int,
-    val firstClass: String,
-    val nextClass: String,
-    val nextClassCountdown: String,
+    val semesterStart: LocalDate,
+    val courses: List<Occurrence>,
     val exams: List<ExamItem>,
+    val hasCourseData: Boolean,
+    val hasExamData: Boolean,
     val syncDays: Long?
 )
 
 private fun homeStats(ctx: Context): HomeStats {
-    val prefs = IcsStore.prefs(ctx)
-    val today = LocalDate.now()
-    val now = LocalDateTime.now()
-    val hour = now.hour
+    val hour = java.time.LocalDateTime.now().hour
     val greeting = when {
         hour < 6 -> "夜深了"
         hour < 11 -> "早上好"
@@ -434,53 +429,14 @@ private fun homeStats(ctx: Context): HomeStats {
         hour < 18 -> "下午好"
         else -> "晚上好"
     }
-    val start = runCatching {
-        prefs.getString("semester_start", "")?.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
-    }.getOrNull()
-    val week = start?.let { ChronoUnit.WEEKS.between(it, today).toInt() + 1 }
-    val dayName = when (today.dayOfWeek.value) {
-        1 -> "周一"; 2 -> "周二"; 3 -> "周三"; 4 -> "周四"; 5 -> "周五"; 6 -> "周六"; else -> "周日"
-    }
-    val weekLine = if (week != null && week in 1..30) "第 $week 周 · $dayName" else dayName
-
-    val all = runCatching {
-        if (start == null) emptyList()
-        else IcsParser.parse(IcsStore.loadIcs(ctx), start) + EduStore.occurrences(ctx, start)
+    val start = IcsStore.semesterStart(ctx)
+    val courses = runCatching {
+        IcsParser.parse(IcsStore.loadIcs(ctx), start) + EduStore.occurrences(ctx, start)
     }.getOrDefault(emptyList())
-    val todays = all.filter { it.date == today }
-        .distinctBy { it.title to it.start }
-        .sortedBy { it.start }
-    val first = todays.firstOrNull()?.let {
-        String.format("%02d:%02d", it.start.hour, it.start.minute) + " " + it.title
-    } ?: "今天没课"
-
-    val upcoming = all.filter { it.date.atTime(it.start).isAfter(now) }
-        .minByOrNull { it.date.atTime(it.start) }
-    val nextClassCountdown = upcoming?.let { Countdown.until(now, it.date.atTime(it.start)) } ?: ""
-    val nextClass = upcoming?.let { c ->
-        val dayPrefix = if (c.date != today) {
-            when (c.date.dayOfWeek.value) {
-                1 -> "周一"; 2 -> "周二"; 3 -> "周三"; 4 -> "周四"
-                5 -> "周五"; 6 -> "周六"; else -> "周日"
-            } + " "
-        } else ""
-        val place = c.location.ifBlank { "地点见课表" }
-        "$dayPrefix${"%02d:%02d".format(c.start.hour, c.start.minute)} ${c.title} · $place"
-    } ?: "暂无后续课程"
-
     val exams = ExamStore.load(ctx)
-    val syncDays = DataHooks.daysSince(maxOf(EduStore.lastUpdated(ctx), IcsStore.lastIcsUpdated(ctx)))
-
-    return HomeStats(
-        greeting = greeting,
-        weekLine = weekLine,
-        todayCount = todays.size,
-        firstClass = first,
-        nextClass = nextClass,
-        nextClassCountdown = nextClassCountdown,
-        exams = exams,
-        syncDays = syncDays
-    )
+    val courseUpdated = maxOf(EduStore.lastUpdated(ctx), IcsStore.lastIcsUpdated(ctx))
+    return HomeStats(greeting, start, courses, exams, courses.isNotEmpty() || courseUpdated > 0,
+        exams.isNotEmpty() || ExamStore.lastUpdated(ctx) > 0, DataHooks.daysSince(courseUpdated))
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -490,11 +446,16 @@ private fun HomeScreen(
     stats: HomeStats?,
     onLockChange: (Boolean) -> Unit,
     onOpen: (String) -> Unit,
-    onRefreshBoth: () -> Unit,
+    selectedDate: LocalDate,
+    onSelectDate: (LocalDate) -> Unit,
+    refreshing: Boolean,
+    onRefreshLocal: () -> Unit,
     bottomInset: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val profilePrefs = remember { IcsStore.prefs(ctx) }
+    val nickname = profileName(profilePrefs)
     var netOnline by remember { mutableStateOf<Boolean?>(null) }
     val probeExec = remember { Executors.newSingleThreadExecutor() }
 
@@ -502,7 +463,7 @@ private fun HomeScreen(
         probeExec.execute {
             // 没连 Wi-Fi 时不显示「校园网未认证」，避免移动数据下误报
             val st = runCatching { CampusNetAuth.probe(ctx) }.getOrNull()
-            netOnline = if (st?.onWifi == true) st.online else null
+            Handler(Looper.getMainLooper()).post { netOnline = if (st?.onWifi == true) st.online else null }
         }
     }
 
@@ -519,7 +480,6 @@ private fun HomeScreen(
     var quickIds by remember { mutableStateOf(loadQuick(ctx)) }
     var hiddenIds by remember { mutableStateOf(loadHidden(ctx)) }
     var editing by remember { mutableStateOf(false) }
-    var showRefresh by remember { mutableStateOf(false) }
     var quote by remember {
         mutableStateOf(
             QuoteStore.cached(ctx) ?: CampusQuote(CAMPUS_QUOTES[LocalDate.now().dayOfYear % CAMPUS_QUOTES.size])
@@ -568,40 +528,6 @@ private fun HomeScreen(
         )
     }
 
-    if (showRefresh) {
-        AlertDialog(
-            onDismissRequest = { showRefresh = false },
-            title = { Text("刷新校内数据") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "复用已保存的教务账号登录一次（验证码需自己输），抓回最新课表或考试安排。" +
-                                "选「两个都刷新」会先刷课表，成功后再接着刷考试。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    // 三个刷新入口统一竖排成一列，不再分散在正文和底部按钮行
-                    OutlinedButton(
-                        onClick = { showRefresh = false; onOpen("timetable_login") },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("刷新课表") }
-                    OutlinedButton(
-                        onClick = { showRefresh = false; onOpen("exam_login") },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("刷新考试") }
-                    Button(
-                        onClick = { showRefresh = false; onRefreshBoth() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("刷新课表和考试") }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showRefresh = false }) { Text("取消") }
-            }
-        )
-    }
-
     val scroll = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -626,14 +552,15 @@ private fun HomeScreen(
 
                         }
                         Text(
-                            stats?.let { it.greeting + " · 南宁师范大学" } ?: "南宁师范大学",
+                            stats?.let { it.greeting + "，" + nickname + " · 南宁师范大学" } ?: nickname + " · 南宁师范大学",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp)
+                            modifier = Modifier.padding(top = 2.dp),
+                            maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Avatar(avatarId(IcsStore.prefs(ctx)), Modifier.size(48.dp).clip(CircleShape)
-                        .semantics { contentDescription = "我的" }.pressScale({ onOpen("profile") }))
+                    Avatar(avatarId(profilePrefs), Modifier.size(48.dp).clip(CircleShape)
+                        .semantics { contentDescription = "我的，$nickname" }.pressScale({ onOpen("profile") }), nickname)
                 }
             }
 
@@ -645,7 +572,10 @@ private fun HomeScreen(
                 } else HeroCard(
                     stats,
                     netOnline,
-                    onRefresh = { showRefresh = true },
+                    selectedDate = selectedDate,
+                    onSelectDate = onSelectDate,
+                    refreshing = refreshing,
+                    onRefresh = { onRefreshLocal(); refresh(); refreshQuote(force = true) },
                     onOpenTimetable = { onOpen("timetable") },
                     onOpenExam = { onOpen("exam") },
                     onOpenNetAuth = { onOpen("netauth") },
@@ -808,39 +738,69 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** Date card, agenda card and two campus status cards: clear hierarchy without ornamental gradients. */
+/** The date strip and native picker address the same selected day. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HeroCard(
     s: HomeStats,
     netOnline: Boolean?,
+    selectedDate: LocalDate,
+    onSelectDate: (LocalDate) -> Unit,
+    refreshing: Boolean,
     onRefresh: () -> Unit,
     onOpenTimetable: () -> Unit,
     onOpenExam: () -> Unit,
     onOpenNetAuth: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val display = rememberExamDisplay(s.exams)
-    val exam = display.rows.homeExam(display.now)
-    val today = display.now.toLocalDate()
-    val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
+    val now = rememberExamDisplay(s.exams).now
+    val today = now.toLocalDate()
+    val monday = selectedDate.minusDays((selectedDate.dayOfWeek.value - 1).toLong())
+    val week = ChronoUnit.WEEKS.between(s.semesterStart, monday).toInt() + 1
+    val dayName = "周" + "一二三四五六日"[selectedDate.dayOfWeek.value - 1]
+    val weekLabel = if (week in 1..30) "第 $week 周 · $dayName" else dayName
+    val agenda = remember(selectedDate, s.courses, s.exams) {
+        homeDayAgenda(selectedDate, s.courses, s.exams)
+    }
+    val weekAgendas = remember(monday, s.courses, s.exams) {
+        (0..6).map { homeDayAgenda(monday.plusDays(it.toLong()), s.courses, s.exams) }
+    }
     val colors = MaterialTheme.colorScheme
+    var datePicker by rememberSaveable { mutableStateOf(false) }
+    if (datePicker) {
+        val picker = rememberDatePickerState(initialSelectedDateMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(onDismissRequest = { datePicker = false },
+            confirmButton = { TextButton(onClick = {
+                picker.selectedDateMillis?.let { onSelectDate(Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate()) }
+                datePicker = false
+            }, enabled = picker.selectedDateMillis != null) { Text("确定") } },
+            dismissButton = { TextButton(onClick = { datePicker = false }) { Text("取消") } }) {
+            DatePicker(state = picker)
+        }
+    }
+
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.fillMaxWidth().campusSurface(primary = true).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(s.weekLine, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                    Text("${today.monthValue}月${today.dayOfMonth}日",
-                        fontSize = 27.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).pressScale({ datePicker = true })) {
+                    Text(weekLabel, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    Text("${selectedDate.monthValue}月${selectedDate.dayOfMonth}日 ▾",
+                        fontSize = 25.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
                 }
-                TextButton(onClick = onRefresh) { Text("刷新") }
+                if (selectedDate != today) TextButton(onClick = { onSelectDate(today) }) { Text("今天") }
+                TextButton(onClick = onRefresh, enabled = !refreshing) { Text(if (refreshing) "刷新中" else "刷新") }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 repeat(7) { offset ->
                     val date = monday.plusDays(offset.toLong())
-                    val selected = date == today
+                    val selected = date == selectedDate
+                    val entry = weekAgendas[offset]
+                    val hasAgenda = entry.courses.isNotEmpty() || entry.exams.isNotEmpty()
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
                         .background(if (selected) colors.primaryContainer else Color.Transparent)
+                        .selectable(selected = selected, role = Role.Button, onClick = { onSelectDate(date) })
+                        .semantics { contentDescription = "${date.monthValue}月${date.dayOfMonth}日，${entry.courses.size}门课程，${entry.exams.size}场考试" }
                         .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("一二三四五六日"[offset].toString(),
                             color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
@@ -850,18 +810,42 @@ private fun HeroCard(
                             color = if (selected) colors.onPrimaryContainer else colors.onSurface,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                        Spacer(Modifier.height(3.dp))
+                        Box(Modifier.size(4.dp).background(if (hasAgenda) colors.primary else Color.Transparent, CircleShape))
                     }
                 }
             }
         }
         CampusCard(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text("今日日程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 4.dp))
-                HeroLine("下一节", s.nextClass, s.nextClassCountdown, onOpenTimetable)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试",
+                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(4.dp))
+                if (agenda.courses.isEmpty()) {
+                    HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
+                } else agenda.courses.forEachIndexed { index, course ->
+                    if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .6f))
+                    val time = "%02d:%02d–%02d:%02d".format(course.start.hour, course.start.minute, course.end.hour, course.end.minute)
+                    val future = selectedDate == today && course.date.atTime(course.start).isAfter(now)
+                    val next = if (future) Countdown.until(now, course.date.atTime(course.start)) else ""
+                    val info = listOf(time, course.sectionLabel, course.location, next).filter { it.isNotBlank() }.joinToString(" · ")
+                    val label = if (future && agenda.courses.firstOrNull { it.date.atTime(it.start).isAfter(now) } == course) "下一节" else "课程"
+                    HeroLine(label, course.title, info, onOpenTimetable)
+                }
                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = .7f))
-                HeroLine("考试", exam?.item?.name?.ifBlank { "未命名考试" } ?: "近期无考试",
-                    exam?.countdown(display.now).orEmpty(), onOpenExam)
+                if (agenda.exams.isEmpty()) {
+                    HeroLine("考试", if (s.hasExamData) "当天无考试" else "暂无考试记录", "", onOpenExam)
+                } else agenda.exams.forEachIndexed { index, exam ->
+                    if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .6f))
+                    val countdown = exam.window()?.start?.takeIf { selectedDate == today && it.isAfter(now) }?.let { Countdown.until(now, it) }.orEmpty()
+                    val info = listOf(exam.time, exam.place, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" }.orEmpty(), countdown)
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                    HeroLine("考试", exam.name.ifBlank { "未命名考试" }, info, onOpenExam)
+                }
                 if (s.syncDays != null && s.syncDays >= 7) {
                     Text("课表 · ${s.syncDays} 天前同步", color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
@@ -870,9 +854,9 @@ private fun HeroCard(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f).campusSurface().pressScale(onOpenTimetable).padding(12.dp)) {
-                Text("今日课程", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                Text("${s.todayCount} 节  ·  ${s.firstClass}", style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (selectedDate == today) "今日课程" else "所选日期课程", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Text("${agenda.courses.size} 门 · ${agenda.courses.firstOrNull()?.title ?: if (s.hasCourseData) "当天没课" else "未导入"}",
+                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Column(Modifier.weight(1f).campusSurface().pressScale(onOpenNetAuth).padding(12.dp)) {
                 Text("校园网", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)

@@ -49,6 +49,21 @@ internal fun ExamItem.window(): ExamWindow? {
     }
 }
 
+/** Date-only or incomplete records can be shown on the explicit date without guessing an hour. */
+internal fun ExamItem.occursOn(date: LocalDate): Boolean {
+    val parsed = window()
+    if (parsed != null) {
+        val first = parsed.start.toLocalDate()
+        val last = parsed.end?.minusNanos(1)?.toLocalDate() ?: first
+        return !date.isBefore(first) && !date.isAfter(last)
+    }
+    return examDate.findAll(time).any { match ->
+        runCatching {
+            LocalDate.of(match.groupValues[1].toInt(), match.groupValues[2].toInt(), match.groupValues[3].toInt())
+        }.getOrNull() == date
+    }
+}
+
 internal data class ScheduledExam(val item: ExamItem, val window: ExamWindow?) {
     fun inProgress(now: LocalDateTime) = window?.let { it.start <= now && it.end != null && now < it.end } == true
 }
