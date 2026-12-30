@@ -257,8 +257,7 @@ fun CampusApp(
             AnimatedContent(
                 targetState = route,
                 modifier = Modifier.fillMaxSize()
-                    .recordGlassBackdrop(backdrop, showBottomBar && route == "home")
-                    .padding(bottom = if (showBottomBar && route != "home") 82.dp else 0.dp),
+                    .recordGlassBackdrop(backdrop, showBottomBar),
                 transitionSpec = {
                     val enter = MotionTiming.duration(320)
                     val exit = MotionTiming.duration(250)
@@ -299,7 +298,7 @@ fun CampusApp(
                     ProfileScreen(lockEnabled, { on ->
                         lockEnabled = on
                         prefs.edit().putBoolean("lock_enabled", on).apply()
-                    },refreshTick) { next -> fromProfile = true; route = next }
+                    },refreshTick, bottomInset = if (showBottomBar) 88.dp else 0.dp) { next -> fromProfile = true; route = next }
                 }
                 "parcel" -> FeaturePage("快递取件码", { route = "home" }) {
                     ParcelScreen(autoOpen = parcelTarget) { parcelTarget = null }
@@ -307,11 +306,11 @@ fun CampusApp(
                 "timetable", "timetable_login" -> FeaturePage("课表", {
                     returnToParent()
                 }, showBack = target != "timetable" || fromProfile) {
-                    TimetableScreen(autoOpenLogin = target == "timetable_login")
+                    TimetableScreen(autoOpenLogin = target == "timetable_login", bottomInset = if (showBottomBar) 88.dp else 0.dp)
                 }
                 "exam", "exam_login" -> FeaturePage("考试报名", { returnToParent() },
                     showBack = target != "exam" || fromProfile) {
-                    ExamScreen(autoOpenLogin = target == "exam_login") { ok ->
+                    ExamScreen(autoOpenLogin = target == "exam_login", bottomInset = if (showBottomBar) 88.dp else 0.dp) { ok ->
                         if (ok) Toast.makeText(ctx, "考试安排已刷新", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -332,7 +331,7 @@ fun CampusApp(
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .padding(horizontal = 18.dp, vertical = 8.dp)
                         .widthIn(max = 460.dp).fillMaxWidth()
-                        .floatingGlass(backdrop, sample = route == "home")
+                        .floatingGlass(backdrop, sample = true)
                 ) { next ->
                     if (route != next) {
                         parcelTarget = null
@@ -360,6 +359,7 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
     var dragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(index.toFloat()) }
     var dragMovement by remember { mutableFloatStateOf(0f) }
+    var dragDirection by remember { mutableFloatStateOf(1f) }
 
     BoxWithConstraints(modifier.padding(5.dp).heightIn(min = 58.dp)) {
         val cell = maxWidth / tabs.size
@@ -370,18 +370,27 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
                 else spring(dampingRatio = .75f, stiffness = 365f),
             label = "glassLensPosition"
         )
-        val deformation by animateFloatAsState(
-            targetValue = if (dragging && effects) .13f + abs(dragMovement) * .13f else 0f,
-            animationSpec = if (!effects) snap() else spring(dampingRatio = .74f, stiffness = 420f),
-            label = "glassDeformation"
+        // Shape morph starts first; the bulb then grows with a short delayed expansion.
+        val dropMorph by animateFloatAsState(
+            targetValue = if (dragging && effects) dragDirection else 0f,
+            animationSpec = if (!effects) snap() else if (dragging) tween(115)
+                else spring(dampingRatio = .76f, stiffness = 390f),
+            label = "glassWaterDrop"
+        )
+        val expansion by animateFloatAsState(
+            targetValue = if (dragging && effects) 1f else 0f,
+            animationSpec = if (!effects) snap() else if (dragging) tween(185, delayMillis = 40)
+                else spring(dampingRatio = .72f, stiffness = 440f),
+            label = "glassExpansion"
         )
         val glintMovement by animateFloatAsState(
             if (dragging && effects) dragMovement else 0f,
             animationSpec = if (effects) spring(dampingRatio = .82f, stiffness = 480f) else snap(),
             label = "glassDirectionalGlint"
         )
-        val lensWidth = (cell * (1f + deformation)).coerceAtMost(maxWidth)
-        val lensHeight = 58.dp * (1f - deformation * .23f)
+        val factors = liquidDropFactors(dropMorph, expansion)
+        val lensWidth = (cell * factors.width).coerceAtMost(maxWidth)
+        val lensHeight = 58.dp * factors.height
         val lensLeft = (cell * (position.coerceIn(0f, (tabs.size - 1).toFloat()) + .5f) - lensWidth / 2)
             .coerceIn(0.dp, (maxWidth - lensWidth).coerceAtLeast(0.dp))
         val hoverIndex = if (dragging) liquidTabIndex(dragPosition, tabs.size) else index
@@ -391,12 +400,14 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
                     onDragStart = { point ->
                         dragPosition = liquidTabPosition(point.x, cellPx, tabs.size)
                         dragMovement = 0f
+                        dragDirection = if (dragPosition >= index.toFloat()) 1f else -1f
                         dragging = true
                     },
                     onHorizontalDrag = { change, delta ->
                         change.consume()
                         dragPosition = liquidTabPosition(change.position.x, cellPx, tabs.size)
                         dragMovement = (delta / (cellPx * .18f).coerceAtLeast(1f)).coerceIn(-1f, 1f)
+                        if (abs(delta) > .35f) dragDirection = if (delta > 0f) 1f else -1f
                     },
                     onDragEnd = {
                         val next = liquidTabIndex(dragPosition, tabs.size)
@@ -415,7 +426,7 @@ private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier
             }) {
             Box(Modifier.offset(x = lensLeft, y = (58.dp - lensHeight) / 2)
                 .width(lensWidth).height(lensHeight).padding(horizontal = 2.dp)
-                .liquidLens(dragging, glintMovement))
+                .liquidLens(dragging, glintMovement, dropMorph))
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 tabs.forEachIndexed { tabIndex, (route, label) ->
                     val selected = route == selectedRoute

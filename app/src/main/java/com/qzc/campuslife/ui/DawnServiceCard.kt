@@ -105,6 +105,15 @@ internal fun DawnServiceCard(
     val border = if (focused) colors.primary else lerp(
         cardTop, colors.primary, if (dark) .22f else .15f
     )
+    val material = if (LocalGlobalGlassEnabled.current) {
+        Modifier.globalGlassMaterial(shape).then(
+            if (focused) Modifier.border(1.5.dp, colors.primary, shape) else Modifier
+        )
+    } else {
+        Modifier.clip(shape)
+            .background(Brush.linearGradient(listOf(cardTop, cardTop, cardBottom)))
+            .border(if (focused) 1.5.dp else 0.8.dp, border, shape)
+    }
     Column(
         modifier
             .heightIn(min = 102.dp)
@@ -118,9 +127,7 @@ internal fun DawnServiceCard(
                 scaleY = 1f - travel * .025f
             }
             .shadow(if (dark || pressed) 0.dp else 1.5.dp, shape, clip = false)
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(cardTop, cardTop, cardBottom)))
-            .border(if (focused) 1.5.dp else 0.8.dp, border, shape)
+            .then(material)
             .combinedClickable(
                 interactionSource = source,
                 indication = null,

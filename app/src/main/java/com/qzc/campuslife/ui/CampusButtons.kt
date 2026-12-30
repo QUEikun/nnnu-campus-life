@@ -10,9 +10,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 
 /** Material buttons keep their native focus, disabled state, ripple and accessibility,
- * while sharing the same short key-travel animation as the custom home controls.
+ * while sharing theme glass and the same short key-travel animation.
  */
 @Composable
 internal fun CampusButton(
@@ -23,9 +24,19 @@ internal fun CampusButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
-    Button(onClick = onClick, modifier = modifier.keyTravel(interaction, enabled),
-        enabled = enabled, shape = MaterialTheme.shapes.medium,
-        contentPadding = contentPadding, interactionSource = interaction, content = content)
+    val useGlass = LocalGlobalGlassEnabled.current && enabled
+    val shape = MaterialTheme.shapes.medium
+    val travel = modifier.keyTravel(interaction, enabled)
+    val material = if (useGlass) travel.globalGlassMaterial(shape, emphasis = true) else travel
+    val colors = if (useGlass) ButtonDefaults.buttonColors(
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.primary
+    ) else ButtonDefaults.buttonColors()
+    Button(
+        onClick = onClick, modifier = material, colors = colors,
+        enabled = enabled, shape = shape,
+        contentPadding = contentPadding, interactionSource = interaction, content = content
+    )
 }
 
 @Composable
@@ -37,7 +48,19 @@ internal fun CampusOutlinedButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
-    OutlinedButton(onClick = onClick, modifier = modifier.keyTravel(interaction, enabled),
-        enabled = enabled, shape = MaterialTheme.shapes.medium,
-        contentPadding = contentPadding, interactionSource = interaction, content = content)
+    val useGlass = LocalGlobalGlassEnabled.current && enabled
+    val shape = MaterialTheme.shapes.medium
+    val travel = modifier.keyTravel(interaction, enabled)
+    val material = if (useGlass) travel.globalGlassMaterial(shape) else travel
+    if (useGlass) {
+        OutlinedButton(
+            onClick = onClick, modifier = material, enabled = enabled, shape = shape,
+            border = null, contentPadding = contentPadding, interactionSource = interaction, content = content
+        )
+    } else {
+        OutlinedButton(
+            onClick = onClick, modifier = material, enabled = enabled, shape = shape,
+            contentPadding = contentPadding, interactionSource = interaction, content = content
+        )
+    }
 }

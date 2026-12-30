@@ -10,12 +10,15 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.qzc.campuslife.BuildConfig
 import com.qzc.campuslife.data.CampusNetAuth
@@ -75,13 +78,14 @@ private fun Group(title:String,content:@Composable ColumnScope.()->Unit) {
 }
 
 @Composable
-internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int,onOpen:(String)->Unit) {
+internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int,bottomInset:Dp=0.dp,onOpen:(String)->Unit) {
     val ctx=LocalContext.current
     val prefs=remember { IcsStore.prefs(ctx) }
     val id=avatarId(prefs)
     val nickname = profileName(prefs)
     var nicknameDraft by rememberSaveable { mutableStateOf("") }
     val palette = LocalCampusPalette.current
+    val globalGlass = LocalGlobalGlassEnabled.current
     val scope=rememberCoroutineScope()
     var enabled by remember { mutableStateOf(prefs.getBoolean(TOUCH_ENABLED,true)) }
     var level by remember { mutableIntStateOf(prefs.getInt(TOUCH_LEVEL,1).coerceIn(0,2)) }
@@ -110,7 +114,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
         if(uri!=null) updateAvatar { saveAvatar(ctx,uri) }
     }
     val notifyOn=remember(refreshTick) { ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled() }
-    LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(15.dp)) {
+    LazyColumn(contentPadding=PaddingValues(start=16.dp,top=16.dp,end=16.dp,bottom=16.dp+bottomInset),verticalArrangement=Arrangement.spacedBy(15.dp)) {
         item("personal") {
             Row(Modifier.fillMaxWidth().campusSurface(primary=true).pressScale({ editNickname() }).padding(20.dp),verticalAlignment=Alignment.CenterVertically) {
                 Avatar(id,Modifier.size(64.dp),nickname)
@@ -167,6 +171,25 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
             SettingRow("热水澡设置",if(hotWaterReady(ctx)) "已配置热水小程序" else "配置热水小程序") { onOpen("hotconf") }
         } }
         item("device") { Group("通用") {
+            Row(
+                Modifier.fillMaxWidth()
+                    .toggleable(
+                        value = globalGlass,
+                        role = Role.Switch,
+                        onValueChange = {
+                            prefs.edit().putBoolean(GLOBAL_GLASS_ENABLED_KEY, it).apply()
+                            ctx.feedback(Touch.Select)
+                        }
+                    )
+                    .heightIn(min=58.dp).padding(horizontal=16.dp,vertical=8.dp),
+                verticalAlignment=Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f).padding(end=12.dp)) {
+                    Text("全局液态玻璃",style=MaterialTheme.typography.titleSmall)
+                    Text("关闭后恢复普通界面，底部导航仍保留液态玻璃",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(globalGlass,onCheckedChange=null)
+            }
             Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text("应用锁",Modifier.weight(1f)); Switch(locked,onCheckedChange={ctx.feedback(Touch.Select);onLock(it)})
             }

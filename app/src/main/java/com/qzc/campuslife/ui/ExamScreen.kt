@@ -63,6 +63,7 @@ private val examEntries = listOf(
 @Composable
 fun ExamScreen(
     autoOpenLogin: Boolean = false,
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
     onLoginFinished: (Boolean) -> Unit = {}
 ) {
     val ctx = LocalContext.current
@@ -70,7 +71,8 @@ fun ExamScreen(
     var showLogin by remember { mutableStateOf(autoOpenLogin) }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 16.dp, bottom = 16.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { LocalExamCard(exams, DataHooks.daysSince(ExamStore.lastUpdated(ctx)),

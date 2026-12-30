@@ -7,6 +7,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,7 +36,13 @@ import androidx.compose.ui.unit.dp
 /** Keep the canvas neutral; only interactive surfaces get a glass treatment. */
 @Composable
 internal fun CampusBackground(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
+    val colors = MaterialTheme.colorScheme
+    val global = LocalGlobalGlassEnabled.current
+    val foundation = if (global) Brush.verticalGradient(listOf(
+        lerp(colors.background, colors.primary, .045f), colors.background,
+        lerp(colors.background, colors.primary, .025f)
+    )) else Brush.verticalGradient(listOf(colors.background, colors.background))
+    Box(Modifier.fillMaxSize().background(foundation)) { content() }
 }
 
 /** Surfaces distinguish content from the page, not one feature from another. */
@@ -43,6 +50,7 @@ internal fun CampusBackground(content: @Composable () -> Unit) {
 internal fun Modifier.campusSurface(primary: Boolean = false): Modifier {
     val colors = MaterialTheme.colorScheme
     val shape = if (primary) MaterialTheme.shapes.large else MaterialTheme.shapes.medium
+    if (LocalGlobalGlassEnabled.current) return this.globalGlassMaterial(shape, emphasis = primary)
     return this.clip(shape)
         .background(colors.surface)
         .border(1.dp, colors.outlineVariant.copy(alpha = if (primary) 0.95f else 0.70f), shape)
@@ -63,7 +71,11 @@ internal fun rememberGlassBackdrop(): GlassBackdrop {
 @Composable
 internal fun Modifier.recordGlassBackdrop(backdrop: GlassBackdrop, active: Boolean): Modifier {
     if (!backdrop.enabled || !active) return this
-    val background = MaterialTheme.colorScheme.background
+    val colors = MaterialTheme.colorScheme
+    val background = if (LocalGlobalGlassEnabled.current) Brush.verticalGradient(listOf(
+        lerp(colors.background, colors.primary, .045f), colors.background,
+        lerp(colors.background, colors.primary, .025f)
+    )) else Brush.verticalGradient(listOf(colors.background, colors.background))
     return this.onGloballyPositioned { backdrop.origin = it.positionInRoot() }
         .drawWithContent {
             backdrop.layer.record {
@@ -85,11 +97,12 @@ internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): M
     val useSample = sample && backdrop.enabled
     val radius = with(LocalDensity.current) { 16.dp.toPx() }
     val effect = remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
-    val surface = colors.surface.copy(alpha = if (useSample) .68f else .90f)
+    // Only the capsule receives a local frosted layer; content continues beneath it.
+    val surface = colors.surface.copy(alpha = if (useSample) (if (dark) .62f else .54f) else .84f)
     val highlight = if (dark) Color.White.copy(alpha = .20f) else Color.White.copy(alpha = .95f)
     val edge = if (dark) Color.White.copy(alpha = .10f) else colors.outline.copy(alpha = .23f)
     return this.onGloballyPositioned { origin = it.positionInRoot() }
-        .shadow(8.dp, shape, clip = false)
+        .shadow(5.dp, shape, clip = false)
         .clip(shape)
         .drawWithContent {
             if (useSample && backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
@@ -103,7 +116,7 @@ internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): M
             }
             drawRect(surface)
             drawRect(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = if (dark) .10f else .42f),
+                Color.White.copy(alpha = if (dark) .075f else .27f),
                 Color.Transparent,
                 colors.primary.copy(alpha = if (dark) .07f else .035f)
             )))
@@ -118,6 +131,7 @@ internal fun Modifier.officialHeroSurface(): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
     val shape = RoundedCornerShape(34.dp)
+    if (LocalGlobalGlassEnabled.current) return this.globalGlassMaterial(shape, emphasis = true)
     val top = lerp(colors.surface, colors.primary, if (dark) .14f else .17f)
     val end = lerp(colors.surface, colors.primary, if (dark) .035f else .045f)
     val highlight = if (dark) Color.White.copy(alpha = .18f) else Color.White.copy(alpha = .92f)
@@ -128,11 +142,11 @@ internal fun Modifier.officialHeroSurface(): Modifier {
 
 /** Moving lens: separate translucent material, specular edges and directional glint. */
 @Composable
-internal fun Modifier.liquidLens(dragging: Boolean, movement: Float): Modifier {
+internal fun Modifier.liquidLens(dragging: Boolean, movement: Float, morph: Float = 0f): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
-    val shape = RoundedCornerShape(32.dp)
-    val tint = colors.primaryContainer.copy(alpha = if (dragging) .72f else .78f)
+    val shape = remember(morph) { liquidDropShape(morph) }
+    val tint = colors.primaryContainer.copy(alpha = if (dragging) .68f else .72f)
     val glint = Color.White.copy(alpha = if (dark) .22f else .78f)
     val edge = colors.primary.copy(alpha = if (dragging) .28f else .15f)
     return this.clip(shape)
@@ -149,4 +163,28 @@ internal fun Modifier.liquidLens(dragging: Boolean, movement: Float): Modifier {
             drawContent()
         }
         .border(1.dp, Brush.verticalGradient(listOf(glint, edge, edge)), shape)
+}
+
+/** A directional water-drop outline. The tail trails drag direction; its rounded
+ * capsule outline morphs continuously into the bulb & tapered liquid tail. */
+private fun liquidDropShape(signedMorph: Float) = GenericShape { size, _ ->
+    val w = size.width
+    val h = size.height
+    val r = minOf(w, h) / 2f
+    val a = kotlin.math.abs(signedMorph).coerceIn(0f, 1f)
+    val k = .5522848f
+    val tailTop = (r + (w * .53f - r) * a).coerceIn(0f, w - r)
+    fun x(px: Float): Float = if (signedMorph < 0f) w - px else px
+    val cy = h / 2f
+    val tipCtrlX = w * .14f * a
+    val tipCtrlY = cy - r * k * (1f - a * .78f)
+    val shoulderX = (r * (1f - k)) * (1f - a) + w * .34f * a
+    moveTo(x(0f), cy)
+    cubicTo(x(tipCtrlX), tipCtrlY, x(shoulderX), h * .055f * a, x(tailTop), 0f)
+    lineTo(x(w - r), 0f)
+    cubicTo(x(w - r + k * r), 0f, x(w), cy - k * r, x(w), cy)
+    cubicTo(x(w), cy + k * r, x(w - r + k * r), h, x(w - r), h)
+    lineTo(x(tailTop), h)
+    cubicTo(x(shoulderX), h - h * .055f * a, x(tipCtrlX), h - tipCtrlY, x(0f), cy)
+    close()
 }

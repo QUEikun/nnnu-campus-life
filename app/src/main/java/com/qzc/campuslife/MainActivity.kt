@@ -54,6 +54,9 @@ import com.qzc.campuslife.data.CampusNetAuth
 import com.qzc.campuslife.data.ReminderCenter
 import com.qzc.campuslife.data.SecretBox
 import com.qzc.campuslife.ui.CampusApp
+import com.qzc.campuslife.ui.LocalGlobalGlassEnabled
+import com.qzc.campuslife.ui.rememberGlobalGlassEnabled
+import com.qzc.campuslife.ui.withGlobalGlassContainers
 import java.util.concurrent.Executors
 import android.os.Handler
 import android.os.Looper
@@ -314,9 +317,10 @@ private val CampusShapes = Shapes(
 fun CampusTheme(content: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val palette = com.qzc.campuslife.ui.rememberCampusPalette()
+    val globalGlass = rememberGlobalGlassEnabled()
     val dark = isSystemInDarkTheme()
     val base = if (dark) BrandDark else BrandLight
-    val colors = remember(palette, dark) { palette.applyTo(base, dark) }
+    val colors = remember(palette, dark, globalGlass) { palette.applyTo(base, dark).withGlobalGlassContainers(globalGlass) }
     val haptics = remember(ctx) {
         object : HapticFeedback {
             override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
@@ -324,7 +328,7 @@ fun CampusTheme(content: @Composable () -> Unit) {
             }
         }
     }
-    CompositionLocalProvider(LocalHapticFeedback provides haptics, com.qzc.campuslife.ui.LocalCampusPalette provides palette) {
+    CompositionLocalProvider(LocalHapticFeedback provides haptics, com.qzc.campuslife.ui.LocalCampusPalette provides palette, LocalGlobalGlassEnabled provides globalGlass) {
         MaterialTheme(colorScheme = colors,
             shapes = CampusShapes, content = content)
     }

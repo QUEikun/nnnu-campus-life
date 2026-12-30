@@ -78,12 +78,14 @@ fun StudyTasksHome(onClick: () -> Unit, modifier: Modifier = Modifier, onAdd: ()
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(15.dp)
     val surface = lerp(colors.surface, colors.primary, .045f)
+    val glass = LocalGlobalGlassEnabled.current
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(
-            Modifier.weight(1f).heightIn(min = 62.dp).clip(shape)
-                .background(Brush.linearGradient(listOf(colors.surface, surface)))
-                .border(0.8.dp, colors.primary.copy(alpha = .18f), shape)
+            Modifier.weight(1f).heightIn(min = 62.dp)
+                .then(if (glass) Modifier.globalGlassMaterial(shape) else Modifier.clip(shape)
+                    .background(Brush.linearGradient(listOf(colors.surface, surface)))
+                    .border(0.8.dp, colors.primary.copy(alpha = .18f), shape))
                 .pressScale(onClick).padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -101,8 +103,8 @@ fun StudyTasksHome(onClick: () -> Unit, modifier: Modifier = Modifier, onAdd: ()
             Text("›", color = colors.primary, style = MaterialTheme.typography.titleMedium)
         }
         Box(
-            Modifier.size(50.dp).clip(CircleShape)
-                .background(colors.primaryContainer)
+            Modifier.size(50.dp).then(if (glass) Modifier.globalGlassMaterial(CircleShape, emphasis = true)
+                else Modifier.clip(CircleShape).background(colors.primaryContainer))
                 .semantics { contentDescription = "添加作业或待办" }
                 .pressScale(onAdd),
             contentAlignment = Alignment.Center

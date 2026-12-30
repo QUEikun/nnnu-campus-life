@@ -96,6 +96,7 @@ private const val PAGE_LOGIN = "login"
 @Composable
 fun TimetableScreen(
     autoOpenLogin: Boolean = false,
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
     onLoginFinished: (Boolean) -> Unit = {}
 ) {
     val ctx = LocalContext.current
@@ -222,7 +223,7 @@ fun TimetableScreen(
 
         if (page == PAGE_LOGIN) {
             EduImportScreen(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(bottom = bottomInset),
                 onDismiss = { page = PAGE_GRID; onLoginFinished(false) },
                 onImported = { courses ->
                     runCatching { EduStore.save(ctx, courses) }.onSuccess {
@@ -333,7 +334,8 @@ fun TimetableScreen(
                 WeekGrid(
                     weekCourses = weekCourses,
                     monday = semesterStart.plusWeeks((week - 1).toLong()),
-                    modifier = Modifier.fillMaxSize().padding(top = 4.dp)
+                    modifier = Modifier.fillMaxSize().padding(top = 4.dp),
+                    bottomInset = bottomInset
                 )
             }
         }
@@ -397,7 +399,7 @@ private fun PageTab(text: String, selected: Boolean, modifier: Modifier = Modifi
  * 左侧时间来自学校作息表（Bell），不是估算。
  */
 @Composable
-private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier: Modifier = Modifier) {
+private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit.Dp = 0.dp) {
     var picked by remember { mutableStateOf<Pair<Int, Int?>?>(null) }
 
     val withBlock = weekCourses.map { it to Bell.blockOfLabel(it.sectionLabel)?.no }
@@ -436,7 +438,7 @@ private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier:
 
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = bottomInset)) {
             items(rowKeys) { key ->
                 val block = key?.let { Bell.blocks().getOrNull(it - 1) }
                 Row(Modifier.fillMaxWidth().height(64.dp)) {

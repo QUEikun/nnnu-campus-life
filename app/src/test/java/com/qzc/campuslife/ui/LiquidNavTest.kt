@@ -17,4 +17,13 @@ class LiquidNavTest {
         assertEquals(3, liquidTabIndex(2.95f, 4))
         assertEquals(3, liquidTabIndex(9f, 4))
     }
-}
+    @Test fun dropMorphAndEnlargementRemainBounded() {
+        assertEquals(LiquidDropFactors(1f, 1f), liquidDropFactors(0f, 0f))
+        val shaped = liquidDropFactors(1f, 0f)
+        val expanded = liquidDropFactors(1f, 1f)
+        assertEquals(shaped, liquidDropFactors(-1f, 0f))
+        assertEquals(1.13f, shaped.width, .001f)
+        assertEquals(1.38f, expanded.width, .001f)
+        assertEquals(1.065f, expanded.height, .001f)
+        assertEquals(liquidDropFactors(1f, 1.08f), liquidDropFactors(5f, 10f))
+    }}
