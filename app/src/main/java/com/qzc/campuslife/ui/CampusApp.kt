@@ -87,6 +87,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Spacer
@@ -106,6 +107,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -115,7 +117,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import kotlin.math.roundToInt
 import kotlin.math.abs
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
@@ -583,7 +590,22 @@ private fun HomeScreen(
     }
 
     val scroll = rememberLazyListState()
-    Box(Modifier.fillMaxSize()) {
+    val pageColor = MaterialTheme.colorScheme.background
+    Box(Modifier.fillMaxSize().drawWithCache {
+        // The status-bar safe area remains fixed; blend the moving content into it
+        // instead of showing a hard rectangular clipping edge at the top.
+        val height = 28.dp.toPx().coerceAtMost(size.height)
+        val fade = Brush.verticalGradient(
+            0f to pageColor, .25f to pageColor.copy(alpha = .80f),
+            1f to pageColor.copy(alpha = 0f), endY = height.coerceAtLeast(1f)
+        )
+        onDrawWithContent {
+            drawContent()
+            if (scroll.canScrollBackward && height > 0f) {
+                drawRect(fade, size = Size(size.width, height))
+            }
+        }
+    }) {
         LazyColumn(
             state = scroll,
             modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
@@ -596,24 +618,10 @@ private fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            // On narrow screens or large accessibility fonts, keep the quote under
-                            // the title rather than forcing either text into an unreadable column.
-                            if (maxWidth >= 210.dp && LocalDensity.current.fontScale <= 1.35f) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("校园生活", style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Spacer(Modifier.width(8.dp))
-                                    HeaderQuote(quote, Modifier.weight(1f), onClick = { refreshQuote(force = true) })
-                                }
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("校园生活", style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.SemiBold)
-                                    HeaderQuote(quote, Modifier.fillMaxWidth(), onClick = { refreshQuote(force = true) })
-                                }
-                            }
-                        }
+                        Text("校园生活", style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold)
+                        HeaderQuote(quote, Modifier.fillMaxWidth().padding(top = 3.dp),
+                            onClick = { refreshQuote(force = true) })
                         Text(
                             stats?.let { it.greeting + "，" + nickname + " · 南宁师范大学" } ?: nickname + " · 南宁师范大学",
                             style = MaterialTheme.typography.bodySmall,
@@ -743,29 +751,42 @@ private fun HomeScreen(
     }
 }
 
-/** A compact daily quote next to the page name, without adding a separate card. */
+/** Daily quote below the title. Native marquee only runs when text actually overflows. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HeaderQuote(quote: CampusQuote, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val animate = MotionTiming.animationsEnabled()
     AnimatedContent(
         targetState = quote,
         modifier = modifier.clip(RoundedCornerShape(8.dp))
             .semantics { contentDescription = "每日一言，${quote.text}，点击换一句" }
             .pressScale(onClick),
         transitionSpec = {
-            fadeIn(tween(MotionTiming.duration(300))) togetherWith
+            fadeIn(tween(MotionTiming.duration(240))) togetherWith
                 fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
         },
         label = "headerQuote"
     ) { item ->
-        Column(Modifier.padding(vertical = 2.dp, horizontal = 2.dp)) {
-            Text("「${item.text}」", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
+        val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
+        val line = buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.primary)) { append("「${item.text}」") }
             if (attribution.isNotBlank()) {
-                Text("— $attribution", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append("  — $attribution") }
             }
         }
+        Text(
+            text = line,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                .then(if (animate) Modifier.basicMarquee(
+                    iterations = Int.MAX_VALUE, initialDelayMillis = 1200,
+                    repeatDelayMillis = 900, velocity = 26.dp
+                ) else Modifier),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = if (animate) 1 else 3,
+            softWrap = !animate,
+            overflow = if (animate) TextOverflow.Clip else TextOverflow.Ellipsis
+        )
     }
 }
 @Composable
