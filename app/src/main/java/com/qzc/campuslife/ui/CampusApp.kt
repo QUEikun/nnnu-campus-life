@@ -595,15 +595,24 @@ private fun HomeScreen(
                     Modifier.fillMaxWidth().padding(top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "校园生活",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.width(8.dp))
-
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            // On narrow screens or large accessibility fonts, keep the quote under
+                            // the title rather than forcing either text into an unreadable column.
+                            if (maxWidth >= 210.dp && LocalDensity.current.fontScale <= 1.35f) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("校园生活", style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    Spacer(Modifier.width(8.dp))
+                                    HeaderQuote(quote, Modifier.weight(1f), onClick = { refreshQuote(force = true) })
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("校园生活", style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.SemiBold)
+                                    HeaderQuote(quote, Modifier.fillMaxWidth(), onClick = { refreshQuote(force = true) })
+                                }
+                            }
                         }
                         Text(
                             stats?.let { it.greeting + "，" + nickname + " · 南宁师范大学" } ?: nickname + " · 南宁师范大学",
@@ -687,53 +696,6 @@ private fun HomeScreen(
                 }
             }
 
-            item {
-                Row(Modifier.fillMaxWidth().campusSurface().padding(14.dp), verticalAlignment = Alignment.Top) {
-                    Text("每日一言", style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp, end = 12.dp))
-                    Box(Modifier.weight(1f)) {
-                        AnimatedContent(
-                            targetState = quote,
-                            transitionSpec = {
-                                fadeIn(tween(MotionTiming.duration(300))) togetherWith
-                                        fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
-                            },
-                            label = "quote"
-                        ) { item ->
-                            Column(
-                                Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) { refreshQuote(force = true) }
-                                    .padding(top = 4.dp, end = 8.dp, bottom = 2.dp)
-                            ) {
-                                Text(
-                                    item.text,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
-                                if (attribution.isNotBlank()) {
-                                    Text(
-                                        "— $attribution",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             item { ReminderSettingsCard() }
 
             item {
@@ -781,6 +743,31 @@ private fun HomeScreen(
     }
 }
 
+/** A compact daily quote next to the page name, without adding a separate card. */
+@Composable
+private fun HeaderQuote(quote: CampusQuote, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    AnimatedContent(
+        targetState = quote,
+        modifier = modifier.clip(RoundedCornerShape(8.dp))
+            .semantics { contentDescription = "每日一言，${quote.text}，点击换一句" }
+            .pressScale(onClick),
+        transitionSpec = {
+            fadeIn(tween(MotionTiming.duration(300))) togetherWith
+                fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
+        },
+        label = "headerQuote"
+    ) { item ->
+        Column(Modifier.padding(vertical = 2.dp, horizontal = 2.dp)) {
+            Text("「${item.text}」", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val attribution = listOfNotNull(item.author, item.source).distinct().joinToString(" · ")
+            if (attribution.isNotBlank()) {
+                Text("— $attribution", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
 @Composable
 private fun SectionLabel(text: String) {
     Text(
