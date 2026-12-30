@@ -1,16 +1,37 @@
 package com.qzc.campuslife.ui
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
-/** A quiet, opaque canvas. No blur, gradients or bitmap backdrop. */
+/** Keep the canvas neutral; only interactive surfaces get a glass treatment. */
 @Composable
 internal fun CampusBackground(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
@@ -24,4 +45,68 @@ internal fun Modifier.campusSurface(primary: Boolean = false): Modifier {
     return this.clip(shape)
         .background(colors.surface)
         .border(1.dp, colors.outlineVariant.copy(alpha = if (primary) 0.95f else 0.70f), shape)
+}
+
+/** Display-list reuse; no screenshots, bitmap allocations or continuous blur on older phones. */
+internal class GlassBackdrop(val layer: GraphicsLayer, val enabled: Boolean) {
+    var origin by mutableStateOf(Offset.Zero)
+}
+
+@Composable
+internal fun rememberGlassBackdrop(): GlassBackdrop {
+    val layer = rememberGraphicsLayer()
+    val enabled = Build.VERSION.SDK_INT >= 31 && MotionTiming.animationsEnabled()
+    return remember(layer, enabled) { GlassBackdrop(layer, enabled) }
+}
+
+@Composable
+internal fun Modifier.recordGlassBackdrop(backdrop: GlassBackdrop, active: Boolean): Modifier {
+    if (!backdrop.enabled || !active) return this
+    val background = MaterialTheme.colorScheme.background
+    return this.onGloballyPositioned { backdrop.origin = it.positionInRoot() }
+        .drawWithContent {
+            backdrop.layer.record {
+                drawRect(background)
+                this@drawWithContent.drawContent()
+            }
+            drawLayer(backdrop.layer)
+        }
+}
+
+/** A real sampled backdrop on Android 12+, plus tint/specular edge and a safe opaque fallback. */
+@Composable
+internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val dark = isSystemInDarkTheme()
+    val shape = RoundedCornerShape(34.dp)
+    val blur = rememberGraphicsLayer()
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val useSample = sample && backdrop.enabled
+    val radius = with(LocalDensity.current) { 16.dp.toPx() }
+    val effect = remember(radius) { BlurEffect(radius, radius, TileMode.Clamp) }
+    val surface = colors.surface.copy(alpha = if (useSample) .68f else .90f)
+    val highlight = if (dark) Color.White.copy(alpha = .20f) else Color.White.copy(alpha = .95f)
+    val edge = if (dark) Color.White.copy(alpha = .10f) else colors.outline.copy(alpha = .23f)
+    return this.onGloballyPositioned { origin = it.positionInRoot() }
+        .shadow(8.dp, shape, clip = false)
+        .clip(shape)
+        .drawWithContent {
+            if (useSample && backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
+                val shift = origin - backdrop.origin
+                blur.renderEffect = effect
+                blur.record {
+                    drawRect(colors.background)
+                    translate(-shift.x, -shift.y) { drawLayer(backdrop.layer) }
+                }
+                drawLayer(blur)
+            }
+            drawRect(surface)
+            drawRect(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = if (dark) .10f else .42f),
+                Color.Transparent,
+                colors.primary.copy(alpha = if (dark) .07f else .035f)
+            )))
+            drawContent()
+        }
+        .border(1.dp, Brush.verticalGradient(listOf(highlight, edge, edge)), shape)
 }

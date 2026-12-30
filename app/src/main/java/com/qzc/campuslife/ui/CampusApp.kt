@@ -14,6 +14,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -35,6 +37,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -198,10 +203,14 @@ fun CampusApp(
             LaunchedEffect(route, refreshTick) {
                 if (route == "home") homeSnapshot = withContext(Dispatchers.Default) { homeStats(ctx) }
             }
-            Column(Modifier.fillMaxSize()) {
+            val showBottomBar = route in listOf("home", "timetable", "exam", "profile") && !fromProfile
+            val backdrop = rememberGlassBackdrop()
+            Box(Modifier.fillMaxSize()) {
             AnimatedContent(
                 targetState = route,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxSize()
+                    .recordGlassBackdrop(backdrop, showBottomBar && route == "home")
+                    .padding(bottom = if (showBottomBar && route != "home") 82.dp else 0.dp),
                 transitionSpec = {
                     fadeIn(tween(MotionTiming.duration(MotionTiming.pageEnter))) togetherWith
                         fadeOut(tween(MotionTiming.duration(MotionTiming.pageExit)))
@@ -212,6 +221,7 @@ fun CampusApp(
                 "home" -> HomeScreen(
                     lockEnabled = lockEnabled,
                     stats = homeSnapshot,
+                    bottomInset = if (showBottomBar) 88.dp else 0.dp,
                     onLockChange = { on ->
                         lockEnabled = on
                         prefs.edit().putBoolean("lock_enabled", on).apply()
@@ -268,8 +278,14 @@ fun CampusApp(
                 else -> HomeScreen(lockEnabled, homeSnapshot, {}, { route = it }, {})
                 }
             }
-            if (route in listOf("home", "timetable", "exam", "profile") && !fromProfile) {
-                CampusBottomBar(route) { next ->
+            if (showBottomBar) {
+                CampusBottomBar(
+                    selectedRoute = route,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                        .widthIn(max = 460.dp).fillMaxWidth()
+                        .floatingGlass(backdrop, sample = route == "home")
+                ) { next ->
                     if (route != next) {
                         pendingRefresh = null
                         parcelTarget = null
@@ -285,25 +301,42 @@ fun CampusApp(
 }
 
 @Composable
-private fun CampusBottomBar(selectedRoute: String, onSelect: (String) -> Unit) {
+private fun CampusBottomBar(selectedRoute: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     val ctx = LocalContext.current
+    val colors = MaterialTheme.colorScheme
     val tabs = listOf("home" to "首页", "timetable" to "课表", "exam" to "考试", "profile" to "我的")
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(Modifier.fillMaxWidth().selectableGroup().padding(vertical = 4.dp)) {
+    val index = tabs.indexOfFirst { it.first == selectedRoute }.coerceAtLeast(0)
+    BoxWithConstraints(modifier.padding(5.dp).heightIn(min = 58.dp)) {
+        val cell = maxWidth / tabs.size
+        val lensX by animateDpAsState(
+            targetValue = cell * index,
+            animationSpec = if (MotionTiming.animationsEnabled())
+                spring(dampingRatio = .77f, stiffness = 420f) else tween(0),
+            label = "glassLens"
+        )
+        Box(Modifier.offset(x = lensX).width(cell).height(58.dp).padding(horizontal = 2.dp)
+            .clip(RoundedCornerShape(29.dp))
+            .background(colors.primaryContainer.copy(alpha = .76f))
+            .border(1.dp, colors.primary.copy(alpha = .13f), RoundedCornerShape(29.dp)))
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
             tabs.forEach { (route, label) ->
                 val selected = route == selectedRoute
-                val ink = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                val ink by animateColorAsState(
+                    if (selected) colors.primary else colors.onSurfaceVariant,
+                    animationSpec = tween(MotionTiming.duration(180)), label = "glassTabInk"
+                )
+                val source = remember { MutableInteractionSource() }
                 Column(
-                    Modifier.weight(1f).heightIn(min = 56.dp)
-                        .selectable(selected = selected, role = Role.Tab, onClick = {
-                            if (!selected) { ctx.feedback(Touch.Select); onSelect(route) }
-                        }).padding(vertical = 4.dp),
+                    Modifier.weight(1f).heightIn(min = 58.dp)
+                        .clip(RoundedCornerShape(29.dp))
+                        .keyTravel(source)
+                        .selectable(selected = selected, role = Role.Tab, interactionSource = source,
+                            indication = null, onClick = {
+                                if (!selected) { ctx.feedback(Touch.Select); onSelect(route) }
+                            }).padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Box(Modifier.width(18.dp).height(2.dp).background(if (selected) ink else Color.Transparent, MaterialTheme.shapes.extraSmall))
-                    Spacer(Modifier.height(4.dp))
                     when (route) {
                         "home" -> Icon(Icons.Default.Home, null, Modifier.size(23.dp), tint = ink)
                         "profile" -> Icon(Icons.Default.Person, null, Modifier.size(23.dp), tint = ink)
@@ -457,7 +490,8 @@ private fun HomeScreen(
     stats: HomeStats?,
     onLockChange: (Boolean) -> Unit,
     onOpen: (String) -> Unit,
-    onRefreshBoth: () -> Unit
+    onRefreshBoth: () -> Unit,
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -573,6 +607,7 @@ private fun HomeScreen(
         LazyColumn(
             state = scroll,
             modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            contentPadding = PaddingValues(bottom = bottomInset),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -604,7 +639,7 @@ private fun HomeScreen(
 
             item {
                 if (stats == null) {
-                    Box(Modifier.fillMaxWidth().height(144.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(144.dp).campusSurface(primary = true), contentAlignment = Alignment.Center) {
                         Text("正在读取周历…", color = MaterialTheme.colorScheme.onSurface)
                     }
                 } else HeroCard(
@@ -638,14 +673,14 @@ private fun HomeScreen(
             }
 
             item {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    quick.chunked(3).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    quick.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { e ->
                                 QuickTile(e, Modifier.weight(1f),
                                     onClick = { open(e.route) }, onLongClick = { editing = true })
                             }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -655,7 +690,7 @@ private fun HomeScreen(
                 item { SectionLabel("更多服务") }
 
                 item {
-                    Column(Modifier.fillMaxWidth()) {
+                    CampusCard(Modifier.fillMaxWidth()) {
                         rest.forEachIndexed { index, e ->
                             if (index > 0) HorizontalDivider(Modifier.padding(start = 50.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             LiteRow(
@@ -669,7 +704,7 @@ private fun HomeScreen(
             }
 
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
+                Row(Modifier.fillMaxWidth().campusSurface().padding(14.dp), verticalAlignment = Alignment.Top) {
                     Text("每日一言", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp, end = 12.dp))
@@ -773,8 +808,7 @@ private fun SectionLabel(text: String) {
     )
 }
 
-/** Calendar and agenda are content, not a decorative hero card. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Date card, agenda card and two campus status cards: clear hierarchy without ornamental gradients. */
 @Composable
 private fun HeroCard(
     s: HomeStats,
@@ -791,57 +825,61 @@ private fun HeroCard(
     val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(s.weekLine, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                Text("${today.monthValue}月${today.dayOfMonth}日",
-                    fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        Column(Modifier.fillMaxWidth().campusSurface(primary = true).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(s.weekLine, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    Text("${today.monthValue}月${today.dayOfMonth}日",
+                        fontSize = 27.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                }
+                TextButton(onClick = onRefresh) { Text("刷新") }
             }
-            TextButton(onClick = onRefresh) { Text("刷新") }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            repeat(7) { offset ->
-                val date = monday.plusDays(offset.toLong())
-                val selected = date == today
-                val ink = if (selected) colors.primary else colors.onSurface
-                Column(Modifier.weight(1f).padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("一二三四五六日"[offset].toString(), color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall)
-                    Spacer(Modifier.height(5.dp))
-                    Text(date.dayOfMonth.toString(), color = ink, style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                    Spacer(Modifier.height(5.dp))
-                    Box(Modifier.width(16.dp).height(2.dp)
-                        .background(if (selected) colors.primary else Color.Transparent, MaterialTheme.shapes.extraSmall))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(7) { offset ->
+                    val date = monday.plusDays(offset.toLong())
+                    val selected = date == today
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) colors.primaryContainer else Color.Transparent)
+                        .padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("一二三四五六日"[offset].toString(),
+                            color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall)
+                        Spacer(Modifier.height(3.dp))
+                        Text(date.dayOfMonth.toString(),
+                            color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                    }
                 }
             }
         }
-        HorizontalDivider(color = colors.outlineVariant)
-        Text("日程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        HeroLine("下一节", s.nextClass, s.nextClassCountdown, onOpenTimetable)
-        HorizontalDivider(color = colors.outlineVariant)
-        HeroLine("考试", exam?.item?.name?.ifBlank { "未命名考试" } ?: "近期无考试",
-            exam?.countdown(display.now).orEmpty(), onOpenExam)
-        HorizontalDivider(color = colors.outlineVariant)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).pressScale(onOpenTimetable)
-                .padding(vertical = 8.dp)) {
-                Text("今日课程", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                Text("${s.todayCount} 节  ·  ${s.firstClass}", style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            Column(Modifier.weight(1f).clip(MaterialTheme.shapes.small).pressScale(onOpenNetAuth)
-                .padding(vertical = 8.dp)) {
-                Text("校园网", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                Text(when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (netOnline == false) colors.error else colors.primary)
+        CampusCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Text("今日日程", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 4.dp))
+                HeroLine("下一节", s.nextClass, s.nextClassCountdown, onOpenTimetable)
+                HorizontalDivider(color = colors.outlineVariant.copy(alpha = .7f))
+                HeroLine("考试", exam?.item?.name?.ifBlank { "未命名考试" } ?: "近期无考试",
+                    exam?.countdown(display.now).orEmpty(), onOpenExam)
+                if (s.syncDays != null && s.syncDays >= 7) {
+                    Text("课表 · ${s.syncDays} 天前同步", color = colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                }
             }
         }
-        if (s.syncDays != null && s.syncDays >= 7) {
-            Text("课表 · ${s.syncDays} 天前同步", color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).campusSurface().pressScale(onOpenTimetable).padding(12.dp)) {
+                Text("今日课程", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Text("${s.todayCount} 节  ·  ${s.firstClass}", style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Column(Modifier.weight(1f).campusSurface().pressScale(onOpenNetAuth).padding(12.dp)) {
+                Text("校园网", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Text(when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" },
+                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                    color = if (netOnline == false) colors.error else colors.primary)
+            }
         }
     }
 }
@@ -1089,13 +1127,17 @@ private fun QuickTile(
         "exam" -> "考试"
         else -> e.title
     }
-    Column(modifier.heightIn(min = 80.dp).clip(MaterialTheme.shapes.small)
-        .pressScaleCombined(onClick, onLongClick).padding(vertical = 10.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        CampusMark(e.route, Modifier.size(30.dp), bare = true)
-        Spacer(Modifier.height(8.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center, maxLines = 2)
+    Row(modifier.heightIn(min = 72.dp).campusSurface()
+        .pressScaleCombined(onClick, onLongClick).padding(horizontal = 10.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        CampusMark(e.route, Modifier.size(38.dp))
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(e.subtitle, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
