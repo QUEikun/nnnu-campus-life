@@ -71,9 +71,8 @@ private fun deadlineLabel(task: StudyTask): String = when {
 
 /** Compact task summary below the four common-service tiles, with a separate quick-add action. */
 @Composable
-fun StudyTasksHome(onClick: () -> Unit, modifier: Modifier = Modifier, onAdd: () -> Unit = onClick) {
-    val tasks = rememberStudyTasks()
-    val active = StudyTaskStore.ordered(tasks.filterNot { it.completed })
+fun StudyTasksHome(onClick: () -> Unit, modifier: Modifier = Modifier, onAdd: () -> Unit = onClick, tasks: List<StudyTask> = rememberStudyTasks()) {
+    val active = remember(tasks) { StudyTaskStore.ordered(tasks.filterNot { it.completed }) }
     val next = active.firstOrNull()
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(15.dp)

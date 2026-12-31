@@ -160,11 +160,13 @@ internal fun DawnServiceCard(
                 colors.primary,
                 cardTop,
                 dark,
-                Modifier.width(52.dp).height(43.dp).graphicsLayer {
-                    translationY = travel * 1.dp.toPx()
-                    scaleX = 1f - travel * .025f
-                    scaleY = 1f - travel * .025f
-                }
+                Modifier.width(52.dp).height(43.dp).then(
+                    if (travel > .001f) Modifier.graphicsLayer {
+                        translationY = travel * 1.dp.toPx()
+                        scaleX = 1f - travel * .025f
+                        scaleY = 1f - travel * .025f
+                    } else Modifier
+                )
             )
         }
         Row(

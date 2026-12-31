@@ -4,3 +4,8 @@
 
 # org.json 只按字段名反射/字符串取值，无模型类需要 keep
 -dontwarn org.json.**
+
+# WebView JavaScript bridges are called by their original method names.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

@@ -44,9 +44,8 @@ import androidx.compose.ui.unit.dp
 internal fun CampusBackground(content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val global = LocalGlobalGlassEnabled.current
-    val foundation = if (global) globalGlassBackgroundBrush()
-        else Brush.verticalGradient(listOf(colors.background, colors.background))
-    Box(Modifier.fillMaxSize().background(foundation)) { content() }
+    val canvas = if (global) Modifier.background(globalGlassBackgroundBrush()) else Modifier.background(colors.background)
+    Box(Modifier.fillMaxSize().then(canvas)) { content() }
 }
 
 /** Surfaces distinguish content from the page, not one feature from another. */

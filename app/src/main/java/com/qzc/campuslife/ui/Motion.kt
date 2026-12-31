@@ -17,6 +17,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,18 +48,27 @@ object MotionTiming {
 @Composable
 internal fun Modifier.keyTravel(source: MutableInteractionSource, enabled: Boolean = true): Modifier {
     val pressed by source.collectIsPressedAsState()
+    return this.keyTravelPressed(pressed, enabled)
+}
+
+@Composable
+private fun Modifier.keyTravelPressed(pressed: Boolean, enabled: Boolean): Modifier {
     val animate = MotionTiming.animationsEnabled()
-    val travel by animateFloatAsState(
+    val travel = animateFloatAsState(
         targetValue = if (enabled && pressed && animate) 1f else 0f,
         animationSpec = if (!animate) tween(0)
             else if (pressed) tween(80)
             else spring(dampingRatio = 0.88f, stiffness = 650f),
         label = "keyTravel"
     )
+    val moving by remember(travel) { derivedStateOf { travel.value > .001f } }
+    // Static keys do not need a graphics layer. Only retain it through press/release travel.
+    if (!enabled || !animate || (!pressed && !moving)) return this
     return this.graphicsLayer {
-        translationY = travel * 1.5.dp.toPx()
-        scaleX = 1f - travel * .012f
-        scaleY = 1f - travel * .012f
+        val offset = travel.value
+        translationY = offset * 1.5.dp.toPx()
+        scaleX = 1f - offset * .012f
+        scaleY = 1f - offset * .012f
     }
 }
 
@@ -67,7 +77,7 @@ private fun Modifier.touchSurface(source: MutableInteractionSource, enabled: Boo
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
     val ink = MaterialTheme.colorScheme.onSurface
-    return this.keyTravel(source, enabled).background(
+    return this.keyTravelPressed(pressed, enabled).background(
         when {
             enabled && pressed -> ink.copy(alpha = .07f)
             enabled && focused -> ink.copy(alpha = .05f)

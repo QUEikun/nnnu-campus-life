@@ -33,6 +33,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -701,6 +702,7 @@ private fun HomeScreen(
     }
 
     val scroll = scrollState
+    val homeTasks = rememberStudyTasks()
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = scroll,
@@ -717,6 +719,7 @@ private fun HomeScreen(
                         Text("校园生活", style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.SemiBold)
                         HeaderQuote(quote, Modifier.fillMaxWidth().padding(top = 3.dp),
+                            marqueePaused = { scroll.isScrollInProgress },
                             onClick = { refreshQuote(force = true) })
                         Text(
                             stats?.let { it.greeting + "，" + nickname + " · 南宁师范大学" } ?: nickname + " · 南宁师范大学",
@@ -784,7 +787,7 @@ private fun HomeScreen(
                 }
             }
 
-            item { StudyTasksHome(onClick = { onOpen("study_tasks") }, modifier = Modifier.fillMaxWidth(), onAdd = { onOpen("study_tasks_add") }) }
+            item { StudyTasksHome(onClick = { onOpen("study_tasks") }, modifier = Modifier.fillMaxWidth(), onAdd = { onOpen("study_tasks_add") }, tasks = homeTasks) }
 
             if (rest.isNotEmpty()) {
                 item { SectionLabel("更多服务") }
@@ -803,7 +806,7 @@ private fun HomeScreen(
                 }
             }
 
-            item { ReminderSettingsCard() }
+            item { ReminderSettingsCard(homeTasks) }
 
             item {
                 CampusCard(Modifier.fillMaxWidth()) {
@@ -853,7 +856,7 @@ private fun HomeScreen(
 /** Daily quote below the title. Native marquee only runs when text actually overflows. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HeaderQuote(quote: CampusQuote, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun HeaderQuote(quote: CampusQuote, modifier: Modifier = Modifier, marqueePaused: () -> Boolean = { false }, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val animate = MotionTiming.animationsEnabled()
     AnimatedContent(
@@ -873,7 +876,7 @@ private fun HeaderQuote(quote: CampusQuote, modifier: Modifier = Modifier, onCli
                 text = "「${item.text}」",
                 color = colors.primary,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                    .then(if (animate) Modifier.basicMarquee(
+                    .then(if (animate && !marqueePaused()) Modifier.basicMarquee(
                         iterations = Int.MAX_VALUE, initialDelayMillis = 1200,
                         repeatDelayMillis = 900, velocity = 26.dp
                     ) else Modifier),
@@ -1096,7 +1099,7 @@ private fun HeroStatChip(label: String, value: String, valueColor: Color = Mater
 /** 提醒设置：默认折叠；标题右侧提供一键取消全部提醒。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReminderSettingsCard() {
+internal fun ReminderSettingsCard(studyTasks: List<com.qzc.campuslife.data.StudyTask> = rememberStudyTasks()) {
     val ctx = LocalContext.current
     val prefs = remember { IcsStore.prefs(ctx) }
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -1129,7 +1132,7 @@ internal fun ReminderSettingsCard() {
         examDays = ReminderCenter.selectedExamDays(ctx)
     }
 
-    val studyCount = rememberStudyTasks().count { !it.completed && it.remindMinutes != null }
+    val studyCount = studyTasks.count { !it.completed && it.remindMinutes != null }
     val activeCount = listOf(classOn, examOn, netOn, studyCount > 0).count { it }
     val summary = when {
         activeCount == 0 -> "已全部关闭 · 点开设置提示时间"
@@ -1338,11 +1341,11 @@ private fun QuickTile(
         "exam" -> "考试"
         else -> e.title
     }
-    var bounds by remember { mutableStateOf<Rect?>(null) }
+    val position = remember { object { var coordinates: LayoutCoordinates? = null } }
     DawnServiceCard(
         route = e.route, title = label, subtitle = e.subtitle,
-        modifier = modifier.onGloballyPositioned { bounds = it.boundsInRoot() },
-        onClick = { onClick(bounds) }, onLongClick = onLongClick
+        modifier = modifier.onGloballyPositioned { position.coordinates = it },
+        onClick = { onClick(position.coordinates?.takeIf { it.isAttached }?.boundsInRoot()) }, onLongClick = onLongClick
     )
 }
 
