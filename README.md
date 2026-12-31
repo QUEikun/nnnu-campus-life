@@ -8,7 +8,7 @@
 
 ## 直接装 APK（不动源码）
 
-[下载安装 v0.84 最新版](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.84) · [历史版本 v0.74](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.74) · [历史版本 v0.69](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.69) · [历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
+[下载安装 v0.84 最新版](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.84) · [历史版本 v0.74](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.74) · [历史版本 v0.69](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.69) · [v0.64–v0.83 安装包历史归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.64-v0.83) · [更早历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
 
 Android 8.0 及以上。开发人员为 **人智院数据qzc**。
 
@@ -30,6 +30,13 @@ gradle assembleRelease --console=plain
 ```
 
 环境：AGP 8.7.3 / Kotlin 2.0.21 / Gradle 8.9 / compileSdk 35 / minSdk 26 / targetSdk 35。
+
+## v0.85（首屏四服务适配，开发验证版）
+
+- 实际测量首页标题、常用服务标题、前四张服务卡、系统状态栏及浮动 Dock 预留区域，再限制日程卡片的最大高度。短屏和较大字号使用更紧凑的布局，极短窗口优先排出四张服务卡。
+- 今日日程默认折叠摘要，仍与日期、周历和下一节课位于同一卡片；点击展开可在原卡片内滑动查看完整课程、考试与校园网状态，不会删掉已保存数据。
+- 自定义服务顺序及额外第 5/6 个入口保持不变；首屏优先完整显示前四个。小屏把每日一言和天气移到服务之后，不丢失内容；进入首页回到最顶部。
+- 开发验证：Debug / Release 各 68 项单测通过，Release Lint 与同签名 APK 核验通过。
 
 ## v0.84（新年主题与课表完善版）
 

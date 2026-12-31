@@ -58,7 +58,8 @@ internal fun DawnServiceCard(
     subtitle: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
-    onLongClick: () -> Unit = {}
+    onLongClick: () -> Unit = {},
+    compact: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .35f
@@ -117,7 +118,7 @@ internal fun DawnServiceCard(
     }
     Column(
         modifier
-            .heightIn(min = 84.dp)
+            .heightIn(min = if (compact) 62.dp else 84.dp)
             .onSizeChanged { dimensions = it }
             .then(if (travel > .001f || kotlin.math.abs(tiltX) > .01f || kotlin.math.abs(tiltY) > .01f) {
                 Modifier.graphicsLayer {
@@ -138,7 +139,7 @@ internal fun DawnServiceCard(
                 onClick = { context.feedback(Touch.Tap); onClick() },
                 onLongClick = { context.feedback(Touch.Hold); onLongClick() }
             )
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 7.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
@@ -148,7 +149,7 @@ internal fun DawnServiceCard(
             Text(
                 title,
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
+                style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,
                 maxLines = 2,
@@ -160,7 +161,7 @@ internal fun DawnServiceCard(
                 colors.primary,
                 cardTop,
                 dark,
-                Modifier.width(52.dp).height(43.dp).then(
+                Modifier.width(if (compact) 37.dp else 52.dp).height(if (compact) 30.dp else 43.dp).then(
                     if (travel > .001f) Modifier.graphicsLayer {
                         translationY = travel * 1.dp.toPx()
                         scaleX = 1f - travel * .025f
@@ -178,7 +179,7 @@ internal fun DawnServiceCard(
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = if (compact) 1 else 2,
                 overflow = TextOverflow.Ellipsis
             )
             Canvas(Modifier.padding(start = 4.dp).size(12.dp)) {

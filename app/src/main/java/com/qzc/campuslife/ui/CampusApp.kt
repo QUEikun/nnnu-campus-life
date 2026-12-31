@@ -34,6 +34,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -702,88 +705,78 @@ private fun HomeScreen(
     }
 
     val scroll = scrollState
+    // Entering the home tab always returns to the first viewport of four shortcuts.
+    LaunchedEffect(Unit) { scroll.scrollToItem(0) }
     val homeTasks = rememberStudyTasks()
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val topInset = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+        val availableHeight = (maxHeight - topInset - bottomInset).coerceAtLeast(0.dp)
+        val compact = availableHeight < 620.dp || LocalDensity.current.fontScale > 1.2f
+        val wideShort = maxWidth >= 560.dp && availableHeight < 500.dp
+        val horizontalPadding = if (compact) 12.dp else 20.dp
+        val firstServices = quick.take(4)
+        val extraServices = quick.drop(4)
         LazyColumn(
             state = scroll,
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bottom = bottomInset),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding),
+            contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
         ) {
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("校园生活", style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold)
-                        HeaderQuote(quote, Modifier.fillMaxWidth().padding(top = 3.dp),
-                            marqueePaused = { scroll.isScrollInProgress },
-                            onClick = { refreshQuote(force = true) })
-                        Text(
-                            stats?.let { it.greeting + "，" + nickname + " · 南宁师范大学" } ?: nickname + " · 南宁师范大学",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
-                            maxLines = 2, overflow = TextOverflow.Ellipsis
-                        )
-                        CampusWeatherBadge(Modifier.padding(top = 1.dp))
+            item(key = "home_first_viewport") {
+                HomeFirstViewport(
+                    viewport = availableHeight,
+                    gap = if (compact) 4.dp else 8.dp,
+                    heroLimit = if (compact) 245.dp else 330.dp,
+                    header = {
+                        Row(Modifier.fillMaxWidth().padding(top = if (compact) 2.dp else 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("校园生活", style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.SemiBold)
+                                if (!compact) HeaderQuote(quote, Modifier.fillMaxWidth().padding(top = 3.dp),
+                                    marqueePaused = { scroll.isScrollInProgress }, onClick = { refreshQuote(force = true) })
+                                Text(stats?.let { it.greeting + "，" + nickname + " · 南宁师范大学" } ?: nickname + " · 南宁师范大学",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (!compact) CampusWeatherBadge(Modifier.padding(top = 1.dp))
+                            }
+                            Avatar(avatarId(profilePrefs), Modifier.size(if (compact) 38.dp else 48.dp).clip(CircleShape)
+                                .semantics { contentDescription = "我的，$nickname" }.pressScale({ onOpen("profile") }), nickname)
+                        }
+                    },
+                    hero = {
+                        if (stats == null) {
+                            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 90.dp).officialHeroSurface(), contentAlignment = Alignment.Center) {
+                                Text("正在读取周历…", color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        } else HeroCard(stats, netOnline, selectedDate = selectedDate, onSelectDate = onSelectDate,
+                            refreshing = refreshing, onRefresh = { onRefreshLocal(); refresh(); refreshQuote(force = true) },
+                            onOpenTimetable = { onOpen("timetable") }, onOpenExam = { onOpen("exam") },
+                            onOpenNetAuth = { onOpen("netauth") }, compact = compact)
+                    },
+                    section = {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SectionLabel("常用服务")
+                            Spacer(Modifier.weight(1f))
+                            Text("自定义", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clip(MaterialTheme.shapes.small).pressScale({ editing = true })
+                                    .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 6.dp))
+                        }
+                    },
+                    tiles = {
+                        HomeServiceGrid(firstServices, columns = if (wideShort) 4 else 2, compact = compact,
+                            onOpen = { entry, bounds -> open(entry.route, bounds) }, onEdit = { editing = true })
                     }
-                    Avatar(avatarId(profilePrefs), Modifier.size(48.dp).clip(CircleShape)
-                        .semantics { contentDescription = "我的，$nickname" }.pressScale({ onOpen("profile") }), nickname)
-                }
-            }
-
-            item {
-                if (stats == null) {
-                    Box(Modifier.fillMaxWidth().height(180.dp).officialHeroSurface(), contentAlignment = Alignment.Center) {
-                        Text("正在读取周历…", color = MaterialTheme.colorScheme.onSurface)
-                    }
-                } else HeroCard(
-                    stats,
-                    netOnline,
-                    selectedDate = selectedDate,
-                    onSelectDate = onSelectDate,
-                    refreshing = refreshing,
-                    onRefresh = { onRefreshLocal(); refresh(); refreshQuote(force = true) },
-                    onOpenTimetable = { onOpen("timetable") },
-                    onOpenExam = { onOpen("exam") },
-                    onOpenNetAuth = { onOpen("netauth") },
-                    modifier = Modifier
                 )
             }
-
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SectionLabel("常用服务")
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "自定义",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clip(MaterialTheme.shapes.small)
-                            .pressScale({ editing = true })
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
+            if (extraServices.isNotEmpty()) item(key = "home_extra_quick") {
+                HomeServiceGrid(extraServices, columns = if (wideShort) 4 else 2, compact = compact,
+                    onOpen = { entry, bounds -> open(entry.route, bounds) }, onEdit = { editing = true })
             }
-
-            item {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    quick.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { e ->
-                                QuickTile(e, Modifier.weight(1f),
-                                    onClick = { bounds -> open(e.route, bounds) }, onLongClick = { editing = true })
-                            }
-                            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
+            if (compact) item(key = "home_compact_quote_weather") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                    HeaderQuote(quote, Modifier.fillMaxWidth(), marqueePaused = { scroll.isScrollInProgress }, onClick = { refreshQuote(force = true) })
+                    CampusWeatherBadge(Modifier.padding(top = 2.dp))
                 }
             }
 
@@ -853,6 +846,51 @@ private fun HomeScreen(
     }
 }
 
+/** Reserve exact measured space for the header and first four service tiles before the hero.
+ * The outer lazy list remains scrollable; only an impossibly short window prioritizes the services above the hero.
+ */
+@Composable
+private fun HomeFirstViewport(
+    viewport: Dp, gap: Dp, heroLimit: Dp,
+    header: @Composable () -> Unit, hero: @Composable () -> Unit,
+    section: @Composable () -> Unit, tiles: @Composable () -> Unit
+) {
+    SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+        val base = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        fun measure(slot: String, content: @Composable () -> Unit) =
+            subcompose(slot) { Box(Modifier.fillMaxWidth()) { content() } }.single().measure(base)
+        val headerPlaceable = measure("header", header)
+        val sectionPlaceable = measure("section", section)
+        val tilesPlaceable = measure("tiles", tiles)
+        val spacing = gap.roundToPx()
+        val plan = homeViewportPlan(viewport.roundToPx(), headerPlaceable.height, sectionPlaceable.height,
+            tilesPlaceable.height, spacing, heroLimit.roundToPx(), 100.dp.roundToPx(), 6.dp.roundToPx())
+        val heroPlaceable = subcompose("hero") { Box(Modifier.fillMaxWidth()) { hero() } }.single()
+            .measure(base.copy(maxHeight = plan.heroHeight))
+        val ordered = if (plan.servicesFirst) listOf(headerPlaceable, sectionPlaceable, tilesPlaceable, heroPlaceable)
+            else listOf(headerPlaceable, heroPlaceable, sectionPlaceable, tilesPlaceable)
+        val totalHeight = ordered.sumOf { it.height } + spacing * (ordered.size - 1)
+        layout(constraints.maxWidth, totalHeight) {
+            var y = 0
+            ordered.forEach { it.placeRelative(0, y); y += it.height + spacing }
+        }
+    }
+}
+
+@Composable
+private fun HomeServiceGrid(entries: List<HomeEntry>, columns: Int, compact: Boolean,
+    onOpen: (HomeEntry, Rect?) -> Unit, onEdit: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
+        entries.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp)) {
+                row.forEach { entry -> QuickTile(entry, Modifier.weight(1f),
+                    onClick = { bounds -> onOpen(entry, bounds) }, onLongClick = onEdit, compact = compact) }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
 /** Daily quote below the title. Native marquee only runs when text actually overflows. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -917,7 +955,8 @@ private fun HeroCard(
     onOpenTimetable: () -> Unit,
     onOpenExam: () -> Unit,
     onOpenNetAuth: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val now = rememberExamDisplay(s.exams).now
     val today = now.toLocalDate()
@@ -953,14 +992,21 @@ private fun HeroCard(
         }
     }
 
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Column(Modifier.fillMaxWidth().officialHeroSurface().padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val heroScroll = rememberScrollState()
+    var agendaExpanded by remember(selectedDate) { mutableStateOf(false) }
+    LaunchedEffect(agendaExpanded, selectedDate) { if (!agendaExpanded) heroScroll.scrollTo(0) }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+    val dense = compact || maxHeight < 235.dp || LocalDensity.current.fontScale > 1.2f
+    val tinyHero = maxHeight < 175.dp
+    Column(Modifier.fillMaxWidth().officialHeroSurface().clip(RoundedCornerShape(20.dp))
+        .verticalScroll(heroScroll).padding(horizontal = if (compact) 10.dp else 14.dp,
+            vertical = if (compact) 6.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).pressScale({ datePicker = true })) {
                 Text("${selectedDate.year} 年 ${selectedDate.monthValue} 月 ${selectedDate.dayOfMonth} 日 ▾",
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
-                Text(weekLabel, color = colors.onSurface, style = MaterialTheme.typography.titleLarge,
+                Text(weekLabel, color = colors.onSurface, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold)
             }
             if (selectedDate != today) TextButton(onClick = { onSelectDate(today) }) { Text("今天") }
@@ -970,6 +1016,8 @@ private fun HeroCard(
                     style = MaterialTheme.typography.labelLarge)
             }
         }
+        if (agendaExpanded && heroScroll.maxValue in 1 until Int.MAX_VALUE) Text("上下滑动查看完整日程",
+            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             repeat(7) { offset ->
                 val date = monday.plusDays(offset.toLong())
@@ -981,13 +1029,25 @@ private fun HeroCard(
                     .background(if (selected) colors.primary else Color.Transparent)
                     .selectable(selected = selected, role = Role.Button, onClick = { onSelectDate(date) })
                     .semantics { contentDescription = "${date.monthValue}月${date.dayOfMonth}日，${entry.courses.size}门课程，${entry.exams.size}场考试" }
-                    .heightIn(min = 44.dp).padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    .heightIn(min = 40.dp).padding(vertical = if (compact) 1.dp else 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("一二三四五六日"[offset].toString(), color = ink, style = MaterialTheme.typography.labelSmall)
                     Text(date.dayOfMonth.toString(), color = ink,
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Box(Modifier.size(4.dp).background(if (hasAgenda) ink else Color.Transparent, CircleShape))
                 }
             }
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).pressScale({ agendaExpanded = !agendaExpanded })
+            .padding(vertical = if (dense) 3.dp else 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                val dateTitle = if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程"
+                Text(if (dense) "$dateTitle  ${agenda.courses.size}课 · ${agenda.exams.size}考" else dateTitle,
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!dense) Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试${todayRemaining?.let { " · 待上 $it 节" }.orEmpty()}",
+                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(if (agendaExpanded) "收起 ▲" else "展开日程 ›", style = MaterialTheme.typography.labelMedium,
+                color = colors.primary, maxLines = 1)
         }
         if (nextCourse != null) {
             val start = nextCourse.date.atTime(nextCourse.start)
@@ -1003,24 +1063,20 @@ private fun HeroCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("下一节课", color = colors.primary, style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text(countdown, color = colors.primary, style = MaterialTheme.typography.labelSmall)
+                    Text(if (dense && !agendaExpanded) "下一节 · ${nextCourse.title}" else "下一节课", color = colors.primary, style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(countdown, color = colors.primary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
-                Text(nextCourse.title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!dense || agendaExpanded) Text(nextCourse.title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold, maxLines = if (dense) 1 else 2, overflow = TextOverflow.Ellipsis)
                 val dateText = if (nextCourse.date == today) "" else "%d月%d日".format(nextCourse.date.monthValue, nextCourse.date.dayOfMonth)
-                Text(listOf(dateText, timeLabel, nextCourse.sectionLabel, nextCourse.location).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                if (!tinyHero || agendaExpanded) Text(listOf(dateText, timeLabel, nextCourse.sectionLabel, nextCourse.location).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                    maxLines = if (dense && !agendaExpanded) 1 else 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        // The daily agenda continues inside this same date and next-class card.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程",
-                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试${todayRemaining?.let { " · 待上 $it 节" }.orEmpty()}",
-                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-        }
+        // Expand in place, still within the same height-limited hero; all courses/exams remain reachable by scrolling.
+        if (agendaExpanded) {
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
         if (agenda.courses.isEmpty()) {
             HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
@@ -1049,6 +1105,15 @@ private fun HeroCard(
             HeroStatChip("校园网", when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" },
                 valueColor = if (netOnline == false) colors.error else colors.onSurface, onClick = onOpenNetAuth)
             if (s.syncDays != null && s.syncDays >= 7) HeroStatChip("课表", "${s.syncDays} 天前")
+        }
+        } else if (!dense) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).pressScale(onOpenNetAuth),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("校园网 · ${when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" }}",
+                    color = if (netOnline == false) colors.error else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), maxLines = 1)
+                if (s.syncDays != null && s.syncDays >= 7) Text("课表 ${s.syncDays} 天前", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
         }
     }
     }
@@ -1333,7 +1398,8 @@ private fun QuickTile(
     e: HomeEntry,
     modifier: Modifier = Modifier,
     onClick: (Rect?) -> Unit,
-    onLongClick: () -> Unit = {}
+    onLongClick: () -> Unit = {},
+    compact: Boolean = false
 ) {
     val label = when (e.route) {
         "parcel" -> "取件码"
@@ -1343,7 +1409,7 @@ private fun QuickTile(
     }
     val position = remember { object { var coordinates: LayoutCoordinates? = null } }
     DawnServiceCard(
-        route = e.route, title = label, subtitle = e.subtitle,
+        route = e.route, title = label, subtitle = e.subtitle, compact = compact,
         modifier = modifier.onGloballyPositioned { position.coordinates = it },
         onClick = { onClick(position.coordinates?.takeIf { it.isAttached }?.boundsInRoot()) }, onLongClick = onLongClick
     )
