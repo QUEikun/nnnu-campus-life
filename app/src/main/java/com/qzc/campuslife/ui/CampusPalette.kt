@@ -26,11 +26,15 @@ internal enum class CampusPalette(val id: String, val title: String, val light: 
     Jade("jade", "青瓷", Color(0xFF28594D), Color(0xFFA8D8C7)),
     Amber("amber", "琥珀", Color(0xFF754821), Color(0xFFFFC493)),
     Violet("violet", "暮紫", Color(0xFF62467F), Color(0xFFDCC3FF)),
-    NewYear("new_year", "新年红", Color(0xFFAD2E39), Color(0xFFFFB3B0));
+    NewYear("new_year", "新年红", Color(0xFFAD2E39), Color(0xFFFFB3B0)),
+    PineBamboo("pine_bamboo", "松竹青", Color(0xFF274D35), Color(0xFFB8D8A7)),
+    StarNewYear("star_new_year", "星河迎新", Color(0xFF263D68), Color(0xFFF2D293));
 
     fun applyTo(base: ColorScheme, darkMode: Boolean): ColorScheme {
         if (this == Blue) return base
         if (this == NewYear) return newYearScheme(base, darkMode)
+        if (this == PineBamboo) return pineBambooScheme(base, darkMode)
+        if (this == StarNewYear) return starNewYearScheme(base, darkMode)
         val accent = if (darkMode) dark else light
         val container = lerp(base.background, accent, if (darkMode) .23f else .14f)
         return base.copy(
@@ -73,6 +77,71 @@ private fun newYearScheme(base: ColorScheme, dark: Boolean): ColorScheme {
         surfaceContainerHighest = if (dark) Color(0xFF433133) else Color(0xFFECD8D4),
         outline = if (dark) Color(0xFFB69A94) else Color(0xFF92756D),
         outlineVariant = if (dark) Color(0xFF5A4143) else Color(0xFFDCC8BE),
+        surfaceTint = accent
+    )
+}
+
+/** Pine-ink green, unbleached paper and muted bamboo-gold; distinct from cool glazed Jade. */
+private fun pineBambooScheme(base: ColorScheme, dark: Boolean): ColorScheme {
+    val accent = if (dark) Color(0xFFB8D8A7) else Color(0xFF274D35)
+    val onAccent = if (dark) Color(0xFF20391D) else Color.White
+    return base.copy(
+        primary = accent, onPrimary = onAccent,
+        primaryContainer = if (dark) Color(0xFF374E30) else Color(0xFFDDEAD1),
+        onPrimaryContainer = if (dark) Color(0xFFD9EDC7) else Color(0xFF24442D),
+        secondary = if (dark) Color(0xFFC1CBA7) else Color(0xFF526745),
+        onSecondary = if (dark) Color(0xFF30391F) else Color.White,
+        secondaryContainer = if (dark) Color(0xFF3C472D) else Color(0xFFE4E8D5),
+        onSecondaryContainer = if (dark) Color(0xFFE3EBCB) else Color(0xFF3A4D2F),
+        tertiary = if (dark) Color(0xFFE5CE93) else Color(0xFF796021),
+        onTertiary = if (dark) Color(0xFF40300A) else Color.White,
+        tertiaryContainer = if (dark) Color(0xFF4A3D1C) else Color(0xFFF4E9C7),
+        onTertiaryContainer = if (dark) Color(0xFFF7E5B5) else Color(0xFF584611),
+        background = if (dark) Color(0xFF161E19) else Color(0xFFF5F1E5),
+        onBackground = if (dark) Color(0xFFE7EDDC) else Color(0xFF252E22),
+        surface = if (dark) Color(0xFF222B23) else Color(0xFFFFFCF2),
+        onSurface = if (dark) Color(0xFFE7EDDC) else Color(0xFF252E22),
+        surfaceVariant = if (dark) Color(0xFF303C2E) else Color(0xFFE6E7D7),
+        onSurfaceVariant = if (dark) Color(0xFFC3CEB8) else Color(0xFF535E4C),
+        surfaceContainerLowest = if (dark) Color(0xFF111912) else Color(0xFFFFFDF7),
+        surfaceContainerLow = if (dark) Color(0xFF1D261E) else Color(0xFFF4F1E6),
+        surfaceContainer = if (dark) Color(0xFF283328) else Color(0xFFEFEEE2),
+        surfaceContainerHigh = if (dark) Color(0xFF303D2E) else Color(0xFFE9E9DB),
+        surfaceContainerHighest = if (dark) Color(0xFF394735) else Color(0xFFE0E4D2),
+        outline = if (dark) Color(0xFF9BA88F) else Color(0xFF7D8972),
+        outlineVariant = if (dark) Color(0xFF46583F) else Color(0xFFD1D6C1),
+        surfaceTint = accent
+    )
+}
+
+/** Midnight navy and champagne gold, with a cool paper light mode and a true midnight dark mode. */
+private fun starNewYearScheme(base: ColorScheme, dark: Boolean): ColorScheme {
+    val accent = if (dark) Color(0xFFF2D293) else Color(0xFF263D68)
+    return base.copy(
+        primary = accent, onPrimary = if (dark) Color(0xFF3E2B0A) else Color.White,
+        primaryContainer = if (dark) Color(0xFF49391D) else Color(0xFFDCE5F8),
+        onPrimaryContainer = if (dark) Color(0xFFFFE4A9) else Color(0xFF23375C),
+        secondary = if (dark) Color(0xFFB9C9ED) else Color(0xFF48628F),
+        onSecondary = if (dark) Color(0xFF263A60) else Color.White,
+        secondaryContainer = if (dark) Color(0xFF2B3F64) else Color(0xFFE1E8F5),
+        onSecondaryContainer = if (dark) Color(0xFFDDE7FF) else Color(0xFF344C76),
+        tertiary = if (dark) Color(0xFFFFD89A) else Color(0xFF805B19),
+        onTertiary = if (dark) Color(0xFF482F0C) else Color.White,
+        tertiaryContainer = if (dark) Color(0xFF594322) else Color(0xFFF9E9C5),
+        onTertiaryContainer = if (dark) Color(0xFFFFE4B4) else Color(0xFF634614),
+        background = if (dark) Color(0xFF111A2E) else Color(0xFFF0F2F8),
+        onBackground = if (dark) Color(0xFFF0F2FA) else Color(0xFF1C2940),
+        surface = if (dark) Color(0xFF1C2841) else Color(0xFFFAFBFF),
+        onSurface = if (dark) Color(0xFFF0F2FA) else Color(0xFF1C2940),
+        surfaceVariant = if (dark) Color(0xFF303E59) else Color(0xFFE3E8F2),
+        onSurfaceVariant = if (dark) Color(0xFFC4CEE2) else Color(0xFF505E79),
+        surfaceContainerLowest = if (dark) Color(0xFF0E1627) else Color(0xFFFFFFFF),
+        surfaceContainerLow = if (dark) Color(0xFF19243B) else Color(0xFFF2F5FB),
+        surfaceContainer = if (dark) Color(0xFF24314C) else Color(0xFFE9EEF8),
+        surfaceContainerHigh = if (dark) Color(0xFF2D3B57) else Color(0xFFE2E8F4),
+        surfaceContainerHighest = if (dark) Color(0xFF374665) else Color(0xFFD9E2F3),
+        outline = if (dark) Color(0xFF9DAAC4) else Color(0xFF75829A),
+        outlineVariant = if (dark) Color(0xFF43516C) else Color(0xFFC9D2E2),
         surfaceTint = accent
     )
 }

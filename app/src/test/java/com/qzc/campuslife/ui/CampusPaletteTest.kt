@@ -14,22 +14,26 @@ class CampusPaletteTest {
         return (values[1] + .05f) / (values[0] + .05f)
     }
 
-    @Test fun newYearThemeHasReadableTextInBothModes() {
-        listOf(false, true).forEach { dark ->
-            val colors = CampusPalette.NewYear.applyTo(
-                if (dark) darkColorScheme() else lightColorScheme(), dark
-            )
-            val pairs = listOf(
-                colors.primary to colors.onPrimary,
-                colors.primaryContainer to colors.onPrimaryContainer,
-                colors.background to colors.onBackground,
-                colors.surface to colors.onSurface,
-                colors.surfaceVariant to colors.onSurfaceVariant,
-                colors.secondary to colors.onSecondary,
-                colors.tertiary to colors.onTertiary
-            )
-            pairs.forEach { (a, b) ->
-                assertTrue("contrast < 4.5 for dark=$dark: $a / $b", contrast(a, b) >= 4.5f)
+    @Test fun festiveThemesHaveReadableTextInBothModes() {
+        listOf(CampusPalette.NewYear, CampusPalette.PineBamboo, CampusPalette.StarNewYear).forEach { palette ->
+            listOf(false, true).forEach { dark ->
+                val colors = palette.applyTo(
+                    if (dark) darkColorScheme() else lightColorScheme(), dark
+                )
+                val pairs = listOf(
+                    colors.primary to colors.onPrimary,
+                    colors.primaryContainer to colors.onPrimaryContainer,
+                    colors.background to colors.onBackground,
+                    colors.surface to colors.onSurface,
+                    colors.surfaceVariant to colors.onSurfaceVariant,
+                    colors.secondary to colors.onSecondary,
+                    colors.secondaryContainer to colors.onSecondaryContainer,
+                    colors.tertiaryContainer to colors.onTertiaryContainer,
+                    colors.tertiary to colors.onTertiary
+                )
+                pairs.forEach { (a, b) ->
+                    assertTrue("contrast < 4.5 for dark=$dark: $a / $b", contrast(a, b) >= 4.5f)
+                }
             }
         }
     }
@@ -37,6 +41,6 @@ class CampusPaletteTest {
     @Test fun paletteIdsAreUniqueAndLegacyIdsRemainStable() {
         val ids = CampusPalette.entries.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
-        assertTrue(ids.containsAll(listOf("blue", "jade", "amber", "violet", "new_year")))
+        assertTrue(ids.containsAll(listOf("blue", "jade", "amber", "violet", "new_year", "pine_bamboo", "star_new_year")))
     }
 }

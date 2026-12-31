@@ -164,15 +164,34 @@ internal fun Modifier.officialHeroSurface(): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
     val shape = RoundedCornerShape(34.dp)
-    if (LocalGlobalGlassEnabled.current) return this.globalGlassMaterial(shape, emphasis = true)
+    if (LocalGlobalGlassEnabled.current) return this.globalGlassMaterial(shape, emphasis = true).starHeroGlints()
     val top = lerp(colors.surface, colors.primary, if (dark) .14f else .17f)
     val end = lerp(colors.surface, colors.primary, if (dark) .035f else .045f)
     val highlight = if (dark) Color.White.copy(alpha = .18f) else Color.White.copy(alpha = .92f)
     return this.clip(shape)
         .background(Brush.linearGradient(listOf(top, colors.surface, end)))
         .border(1.dp, Brush.verticalGradient(listOf(highlight, colors.outlineVariant.copy(alpha = .54f))), shape)
+        .starHeroGlints()
 }
 
+/** Static fine champagne-gold glints; never animate or change layout height. */
+@Composable
+private fun Modifier.starHeroGlints(): Modifier {
+    if (LocalCampusPalette.current != CampusPalette.StarNewYear) return this
+    val gold = MaterialTheme.colorScheme.tertiary
+    val dark = isSystemInDarkTheme()
+    return this.drawWithContent {
+        val ink = gold.copy(alpha = if (dark) .21f else .13f)
+        val stars = listOf(Offset(.62f, .055f), Offset(.92f, .31f), Offset(.14f, .70f), Offset(.87f, .88f))
+        stars.forEachIndexed { index, at ->
+            val center = Offset(size.width * at.x, size.height * at.y)
+            val arm = (if (index == 0) 5.dp else 3.dp).toPx()
+            drawLine(ink, center - Offset(arm, 0f), center + Offset(arm, 0f), strokeWidth = .7.dp.toPx())
+            drawLine(ink, center - Offset(0f, arm), center + Offset(0f, arm), strokeWidth = .7.dp.toPx())
+        }
+        drawContent()
+    }
+}
 /** Moving lens: separate translucent material, specular edges and directional glint. */
 @Composable
 internal fun Modifier.liquidLens(dragging: Boolean, movement: Float): Modifier {

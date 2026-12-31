@@ -596,14 +596,7 @@ private data class HomeStats(
 )
 
 private fun homeStats(ctx: Context): HomeStats {
-    val hour = java.time.LocalDateTime.now().hour
-    val greeting = when {
-        hour < 6 -> "夜深了"
-        hour < 11 -> "早上好"
-        hour < 14 -> "中午好"
-        hour < 18 -> "下午好"
-        else -> "晚上好"
-    }
+    val greeting = campusGreeting(java.time.LocalDateTime.now())
     val start = IcsStore.semesterStart(ctx)
     val courses = runCatching {
         IcsParser.parse(IcsStore.loadIcs(ctx), start) + EduStore.occurrences(ctx, start)
