@@ -152,6 +152,18 @@ private fun ColorScheme.glassLightfield(): GlassLightfield {
     )
 }
 
+/** Match the actual canvas color at a root-relative position, avoiding a visible tint seam. */
+internal fun ColorScheme.campusBackgroundAt(fraction: Float, glass: Boolean): Color {
+    if (!glass) return background
+    val y = fraction.coerceIn(0f, 1f)
+    val f = glassLightfield()
+    return when {
+        y <= .30f -> lerp(f.top, f.shoulder, y / .30f)
+        y <= .54f -> lerp(f.shoulder, f.middle, (y - .30f) / .24f)
+        y <= .80f -> lerp(f.middle, f.bloom, (y - .54f) / .26f)
+        else -> lerp(f.bloom, f.bottom, (y - .80f) / .20f)
+    }
+}
 /** Canvas shared with the static lenses; call in the full-screen page/recorded backdrop. */
 @Composable
 internal fun globalGlassBackgroundBrush(): Brush {

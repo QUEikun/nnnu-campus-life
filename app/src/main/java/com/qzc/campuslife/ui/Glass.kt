@@ -66,18 +66,20 @@ internal class GlassBackdrop(val layer: GraphicsLayer, val enabled: Boolean) {
 }
 
 @Composable
-internal fun rememberGlassBackdrop(): GlassBackdrop {
-    val layer = rememberGraphicsLayer()
+internal fun rememberGlassBackdrop(active: Boolean): GlassBackdrop? {
     val context = LocalContext.current
     val enabled = remember(context) {
         Build.VERSION.SDK_INT >= 31 && !context.getSystemService(ActivityManager::class.java).isLowRamDevice
     }
-    return remember(layer, enabled) { GlassBackdrop(layer, enabled) }
+    // Allocate the full-page display list only while a supported visible Dock needs it.
+    if (!active || !enabled) return null
+    val layer = rememberGraphicsLayer()
+    return remember(layer) { GlassBackdrop(layer, true) }
 }
 
 @Composable
-internal fun Modifier.recordGlassBackdrop(backdrop: GlassBackdrop, active: Boolean): Modifier {
-    if (!backdrop.enabled || !active) return this
+internal fun Modifier.recordGlassBackdrop(backdrop: GlassBackdrop?, active: Boolean): Modifier {
+    if (backdrop == null || !backdrop.enabled || !active) return this
     val colors = MaterialTheme.colorScheme
     val background = if (LocalGlobalGlassEnabled.current) globalGlassBackgroundBrush()
         else Brush.verticalGradient(listOf(colors.background, colors.background))
@@ -93,20 +95,20 @@ internal fun Modifier.recordGlassBackdrop(backdrop: GlassBackdrop, active: Boole
 
 /** A real sampled backdrop on Android 12+, plus tint/specular edge and a safe opaque fallback. */
 @Composable
-internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): Modifier {
+internal fun Modifier.floatingGlass(backdrop: GlassBackdrop?, sample: Boolean): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = isSystemInDarkTheme()
     val shape = RoundedCornerShape(34.dp)
-    val blur = rememberGraphicsLayer()
+    val useSample = sample && backdrop?.enabled == true
+    val blur = if (useSample) rememberGraphicsLayer() else null
     var origin by remember { mutableStateOf(Offset.Zero) }
     var measured by remember { mutableStateOf(IntSize.Zero) }
-    val useSample = sample && backdrop.enabled
     val density = LocalDensity.current
     val radius = with(density) { 7.dp.toPx() }
     val bend = with(density) { 18.dp.toPx() }
     val roundness = with(density) { 34.dp.toPx() }
-    val effect = remember(measured, radius, bend, roundness) {
-        createGlassRefraction(measured, radius, bend, roundness)
+    val effect = remember(useSample, measured, radius, bend, roundness) {
+        if (useSample && measured.width > 1 && measured.height > 1) createGlassRefraction(measured, radius, bend, roundness) else null
     }
     // Clear glass: reveal the locally refracted page rather than covering with milk-white.
     val surface = colors.surface.copy(alpha = if (useSample) (if (dark) .32f else .25f) else .72f)
@@ -119,7 +121,7 @@ internal fun Modifier.floatingGlass(backdrop: GlassBackdrop, sample: Boolean): M
         .shadow(5.dp, shape, clip = false)
         .clip(shape)
         .drawWithContent {
-            if (useSample && backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
+            if (useSample && backdrop != null && blur != null && effect != null && backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
                 val shift = origin - backdrop.origin
                 blur.renderEffect = effect
                 blur.record {

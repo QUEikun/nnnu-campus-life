@@ -288,6 +288,7 @@ private fun PortalWebView(url: String, user: String, pass: String, autoSubmit: B
     var ready by remember { mutableStateOf(false) }
     var logged by remember { mutableStateOf(false) }
     var noField by remember { mutableStateOf(false) }
+    val portalHandler = remember { Handler(Looper.getMainLooper()) }
 
     // 关键：手机开着移动数据时，进程默认走 5G，校园内网 <门户IP> 会打不开（白屏）。
     // 认证页必须把整个进程绑到 Wi-Fi 这个 Network 上。
@@ -298,7 +299,10 @@ private fun PortalWebView(url: String, user: String, pass: String, autoSubmit: B
                 ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
         }
         if (wifi != null) cm.bindProcessToNetwork(wifi)
-        onDispose { cm.bindProcessToNetwork(null) }
+        onDispose {
+            portalHandler.removeCallbacksAndMessages(null)
+            cm.bindProcessToNetwork(null)
+        }
     }
 
     Surface(Modifier.fillMaxSize()) {
@@ -332,13 +336,13 @@ private fun PortalWebView(url: String, user: String, pass: String, autoSubmit: B
                         addJavascriptInterface(object {
                             @JavascriptInterface
                             fun done() {
-                                Handler(Looper.getMainLooper()).post { ready = true }
+                                portalHandler.post { ready = true }
                             }
 
                             /** 重试几次仍然没有密码框：说明这页不是登录页，别一直假装“正在打开” */
                             @JavascriptInterface
                             fun nofield() {
-                                Handler(Looper.getMainLooper()).post { noField = true }
+                                portalHandler.post { noField = true }
                             }
 
                             /** 诊断用：把门户页自己发出的登录请求原样记下来（files/portal_submit.txt） */
@@ -353,7 +357,7 @@ private fun PortalWebView(url: String, user: String, pass: String, autoSubmit: B
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, u: String?) {
                                 // 门户页面是 JS 动态拼出来的，表单一不一定在 onPageFinished 时就有，重试几次
-                                val h = Handler(Looper.getMainLooper())
+                                val h = portalHandler
                                 for ((delay, last) in listOf(0L to false, 1200L to false, 2600L to false, 4200L to true)) {
                                     val js = "($PORTAL_FILL_JS)(${quoteJs(user.trim())},${quoteJs(pass)},$autoSubmit,$last)"
                                     h.postDelayed({ runCatching { view?.evaluateJavascript(js, null) } }, delay)
@@ -367,6 +371,13 @@ private fun PortalWebView(url: String, user: String, pass: String, autoSubmit: B
                         }
                         loadUrl(url)
                     }
+                },
+                onRelease = { view ->
+                    portalHandler.removeCallbacksAndMessages(null)
+                    view.stopLoading()
+                    view.removeJavascriptInterface("portalBridge")
+                    view.webViewClient = WebViewClient()
+                    view.destroy()
                 }
             )
         }

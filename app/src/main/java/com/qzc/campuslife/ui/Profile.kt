@@ -10,6 +10,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -105,7 +107,7 @@ private fun AppearanceSwitchRow(
 }
 
 @Composable
-internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int,bottomInset:Dp=0.dp,onOpen:(String)->Unit) {
+internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int,bottomInset:Dp=0.dp,scrollState:LazyListState=rememberLazyListState(),onOpen:(String)->Unit) {
     val ctx=LocalContext.current
     val prefs=remember { IcsStore.prefs(ctx) }
     val id=avatarId(prefs)
@@ -143,7 +145,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
         if(uri!=null) updateAvatar { saveAvatar(ctx,uri) }
     }
     val notifyOn=remember(refreshTick) { ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled() }
-    LazyColumn(contentPadding=PaddingValues(start=16.dp,top=16.dp,end=16.dp,bottom=16.dp+bottomInset),verticalArrangement=Arrangement.spacedBy(15.dp)) {
+    LazyColumn(state=scrollState,contentPadding=PaddingValues(start=16.dp,top=16.dp,end=16.dp,bottom=16.dp+bottomInset),verticalArrangement=Arrangement.spacedBy(15.dp)) {
         item("personal") {
             Row(Modifier.fillMaxWidth().campusSurface(primary=true).pressScale({ editNickname() }).padding(20.dp),verticalAlignment=Alignment.CenterVertically) {
                 Avatar(id,Modifier.size(64.dp),nickname)

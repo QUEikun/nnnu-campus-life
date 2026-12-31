@@ -204,6 +204,7 @@ fun CampusApp(
             var zoomOrigin by remember { mutableStateOf(TransformOrigin.Center) }
             var transitionBounds by remember { mutableStateOf<Rect?>(null) }
             val homeScroll = rememberLazyListState()
+            val profileScroll = rememberLazyListState()
             var timetableQuickVersion by remember { mutableIntStateOf(0) }
             var examQuickVersion by remember { mutableIntStateOf(0) }
             suspend fun syncMessage(action: suspend () -> Unit): String? {
@@ -301,13 +302,12 @@ fun CampusApp(
                 }
             }
             val showBottomBar = route in listOf("home", "timetable", "exam", "profile") && !fromProfile
-            val backdrop = rememberGlassBackdrop()
+            val backdrop = rememberGlassBackdrop(showBottomBar && dockGlass)
             Box(Modifier.fillMaxSize().onGloballyPositioned { transitionBounds = it.boundsInRoot() }) {
             AnimatedContent(
                 targetState = route,
                 modifier = Modifier.fillMaxSize()
-                    .recordGlassBackdrop(backdrop, (showBottomBar && dockGlass) ||
-                        (globalGlass && route == "home" && homeScroll.canScrollBackward)),
+                    .recordGlassBackdrop(backdrop, showBottomBar && dockGlass),
                 transitionSpec = {
                     val enter = MotionTiming.duration(320)
                     val exit = MotionTiming.duration(250)
@@ -344,11 +344,12 @@ fun CampusApp(
                         if (!homeRefreshing) { homeRefreshing = true; homeReload++ }
                     }
                 )
-                "profile" -> FeaturePage("我的", { route = "home" }, showBack = false) {
+                "profile" -> FeaturePage("我的", { route = "home" }, showBack = false,
+                    scrollProgress = { if (profileScroll.canScrollBackward) 1f else 0f }) {
                     ProfileScreen(lockEnabled, { on ->
                         lockEnabled = on
                         prefs.edit().putBoolean("lock_enabled", on).apply()
-                    },refreshTick, bottomInset = if (showBottomBar) 88.dp else 0.dp) { next -> fromProfile = true; route = next }
+                    },refreshTick, bottomInset = if (showBottomBar) 88.dp else 0.dp, scrollState = profileScroll) { next -> fromProfile = true; route = next }
                 }
                 "parcel" -> FeaturePage("快递取件码", { route = "home" }) {
                     ParcelScreen(autoOpen = parcelTarget) { parcelTarget = null }
@@ -404,12 +405,10 @@ fun CampusApp(
                     }
                 }
             }
-            StatusBarFrost(
-                backdrop, topInset = statusInset,
-                scrolling = route != "home" || homeScroll.canScrollBackward,
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
-                featherBelow = if (route == "home") 26.dp else 10.dp,
-                sampleEnabled = globalGlass && route == "home"
+            if (route == "home") StatusBarFrost(
+                topInset = statusInset,
+                progress = { if (homeScroll.canScrollBackward) 1f else 0f },
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
             )
             }
         }
@@ -1537,7 +1536,8 @@ private fun StepButton(label: String, onClick: () -> Unit) {
 
 /** 功能页统一外壳：圆形返回键 + 标题 */
 @Composable
-private fun FeaturePage(title: String, onBack: () -> Unit, showBack: Boolean = true, content: @Composable () -> Unit) {
+private fun FeaturePage(title: String, onBack: () -> Unit, showBack: Boolean = true,
+    scrollProgress: (() -> Float)? = null, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize().padding(top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding())) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
@@ -1559,7 +1559,10 @@ private fun FeaturePage(title: String, onBack: () -> Unit, showBack: Boolean = t
         }
         // The page title sits on the same continuous background, without a hard separator line.
         Spacer(Modifier.height(2.dp))
-        Box(Modifier.weight(1f)) { content() }
+        Box(Modifier.weight(1f)) {
+            content()
+            if (scrollProgress != null) FeatureHeaderFeather(scrollProgress, Modifier.align(Alignment.TopCenter))
+        }
     }
 }
 
