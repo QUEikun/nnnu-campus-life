@@ -6,7 +6,7 @@ object WebScripts {
 (function(){
   var BLOCKS=[[1,2],[3,4],[5],[6,7],[8,9],[10,11,12],[13]];
   var ORD={1:[1,2],2:[3,4],3:[5],4:[6,7],5:[8,9],6:[10,11,12],7:[13]};
-  var stat={cells:0,parsed:0,skipped:0};
+  var stat={cells:0,parsed:0,skipped:0,missingWeek:0,missingSection:0};
 
   function pairs(mn,mx){
     var out=[];
@@ -28,7 +28,9 @@ object WebScripts {
       return (d.textContent||'')+'\n';
     }catch(e){ return cell.innerText||''; }
   }
-  function norm(s){ return (s||'').replace(/\u00a0/g,' ').replace(/\r/g,''); }
+  function norm(s){ return (s||'').replace(/[\u00a0\u200b]/g,' ').replace(/\r/g,'')
+      .replace(/[０-９]/g,function(c){return String(c.charCodeAt(0)-65296);})
+      .replace(/[—–－]/g,'-').replace(/～/g,'~'); }
   function linesOf(txt){
     return norm(txt).split(/\n+/).map(function(x){return x.replace(/\s+$/,'').trim()})
       .filter(function(x){return x.length>0});
@@ -37,15 +39,18 @@ object WebScripts {
     return /讲师|副教授|教授|医师|工程师|研究员|助教/.test(l) || /--$/.test(l) || /^\S+（人工）/.test(l);
   }
   function isSummary(l){ return /^(通知单编号|班级|备注)/.test(l) || /^\(+理论|^\(+实践/.test(l); }
-  function weekText(s){ return (s||'').replace(/，/g,',').replace(/、/g,',').replace(/~/g,'-'); }
+  function weekText(s){ return norm(s).replace(/[，、；;]/g,',').replace(/[~至]/g,'-').replace(/\s/g,''); }
 
-  /** 详情行：2,4-13(周)[03-04节] / 10,13,15(周)[10-11节] */
-  var DETAIL=/(?:第)?(\d[\d,，、\-~]*)\s*[（(]\s*周\s*[)）]\s*[\[［]\s*([\d\-,，]+)\s*节/;
-  /** 摘要行里的周次：3-16(周) / 1-16周 */
+  // Accept the school's common week/period variants, preserving odd/even weeks.
+  var DETAIL=/((?:第)?\d[\d,，、\-~至\s]*(?:[（(]\s*(?:单|双)?\s*周\s*[)）]|周(?:[（(]\s*[单双](?:周)?\s*[)）])?))\s*[\[［【]\s*(?:第)?([\d\-,，、~至]+)\s*(?:小)?节/;
   function weekOf(l){
-    var m=l.match(/(?:第)?(\d[\d,，、\-~]*)\s*[（(]\s*周\s*[)）]/);
-    if(!m) m=l.match(/(?:第)?(\d[\d,，、\-~]*)\s*周/);
-    return m?weekText(m[1]):'';
+    var x=norm(l);
+    var m=x.match(/(?:第)?(\d[\d,，、\-~至\s]*)\s*[（(]\s*([单双]?)\s*周\s*[)）]/);
+    if(m)return weekText(m[1])+(m[2]||'');
+    m=x.match(/(?:第)?(\d[\d,，、\-~至\s]*)\s*周(?:\s*[（(]\s*([单双])(?:周)?\s*[)）])?/);
+    if(m)return weekText(m[1])+(m[2]||'');
+    m=x.match(/(?:教学)?周次\s*[:：]\s*(\d[\d,，、\-~至\s]*)(?:[（(]\s*([单双])(?:周)?\s*[)）])?/);
+    return m?weekText(m[1])+(m[2]||''):'';
   }
   function rowSections(label){
     var lab=(label||'').replace(/\s/g,'');
@@ -59,7 +64,7 @@ object WebScripts {
       var o=ORD[parseInt(m2[1],10)];
       return [o[0], o[o.length-1]];
     }
-    var m3=lab.match(/^(?:第)?(\d{1,2})(?:[-－~至](\d{1,2}))?节$/);
+    var m3=norm(lab).match(/(?:^|[（(])(?:第)?(\d{1,2})(?:[-~至](\d{1,2}))?(?:小)?节(?:[)）]|$)/);
     if(m3){
       var lo=parseInt(m3[1],10), hi=parseInt(m3[2]||m3[1],10);
       if(lo>=1 && hi>=lo && hi<=13)return [lo,hi];
@@ -77,7 +82,8 @@ object WebScripts {
     for(var i=0;i<lines.length;i++){
       var m=DETAIL.exec(lines[i]);
       if(!m) continue;
-      var wt=weekText(m[1]);
+      var wt=weekOf(m[1]);
+      if(!wt)continue;
       var ns=(m[2].match(/\d+/g)||[]).map(function(x){return parseInt(x,10)});
       if(!ns.length) continue;
       var j=i-1, name='';
@@ -120,11 +126,11 @@ object WebScripts {
       var lines=linesOf(ch);
       if(!lines.length) return;
       var name=lines[0].replace(/\s+/g,' ').trim();
-      if(!name||/^(无|未排课|空|-)$/.test(name)) return;
+      if(!name||/^(无|未排课|空|暂无课程|未安排课程|暂无安排|没有课程|无课|[-—.。…]+)$/.test(name.replace(/\s/g,''))) return;
       if(isSummary(name)) return;
       var wt='';
       for(var i=0;i<lines.length;i++){ wt=weekOf(lines[i]); if(wt) break; }
-      if(!wt){ stat.skipped++; return; }
+      if(!wt){ stat.skipped++; stat.missingWeek++; return; }
       var place='';
       for(var k=lines.length-1;k>=1;k--){
         if(weekOf(lines[k])) continue;
@@ -132,7 +138,7 @@ object WebScripts {
       }
       if(!place) place=lines[lines.length-1];
       var labels=pairs(rowMin,rowMax);
-      if(!labels.length) { stat.skipped++; return; }
+      if(!labels.length) { stat.skipped++; stat.missingSection++; return; }
       stat.cells++;
       labels.forEach(function(sec){
         out.push({t:name,p:place.trim(),d:day,s:sec,wt:wt});
@@ -142,7 +148,7 @@ object WebScripts {
   }
 
   function parseTable(root){
-    stat={cells:0,parsed:0,skipped:0};
+    stat={cells:0,parsed:0,skipped:0,missingWeek:0,missingSection:0};
     var tables=[].slice.call(root.querySelectorAll('table'));
     var best=null,score=-1;
     tables.forEach(function(t){
@@ -186,7 +192,7 @@ object WebScripts {
       var line3=grid[r3]||[], rowMin=0, rowMax=0;
       for(var c3=0;c3<line3.length;c3++){
         var g3=line3[c3];
-        if(!g3||!g3.first) continue;
+        if(!g3) continue;
         if(dayCol[c3]) continue;
         var rs3=rowSections(cellText(g3.cell).replace(/\s+/g,' '));
         if(rs3[0]){rowMin=rs3[0]; rowMax=rs3[1];break;}
@@ -196,6 +202,8 @@ object WebScripts {
         if(!g4||!g4.first) continue;
         var body=cellText(g4.cell);
         if(body.replace(/\s/g,'').length<2) continue;
+        // Footnotes spanning several weekdays aren't course cells.
+        if((g4.cell.colSpan||1)>1 && !rowMin && /^(备注|说明|注[:：]|课程说明|课表说明|统计|制表|打印)/.test(body.trim()))continue;
         if(parseDetailCell(body, dayCol[key], rowMin, rowMax, out)===0){
           parseSummaryCell(body, dayCol[key], rowMin, rowMax, out);
         }
@@ -230,6 +238,7 @@ object WebScripts {
   function done(items,term){
     campusBridge.post(JSON.stringify({type:'grabbed',items:items,stat:stat,term:term||''}));
   }
+  var partial=null;
   function scanCurrent(root,depth){
     if(!root || depth>4)return null;
     try{
@@ -237,6 +246,7 @@ object WebScripts {
       if(!isLogin(root)){
         var items=parseTable(root);
         if(items && items.length && stat.skipped===0)return {items:items,term:termOf(root)};
+        if(items&&items.length&&(!partial||items.length>partial.parsed))partial={parsed:items.length,skipped:stat.skipped,missingWeek:stat.missingWeek,missingSection:stat.missingSection};
       }
       var frames=root.querySelectorAll('frame,iframe');
       for(var j=0;j<frames.length;j++){
@@ -263,12 +273,12 @@ object WebScripts {
   var visible=scanCurrent(document,0);
   if(visible){done(visible.items,visible.term);return;}
   var steps=['/jsxsd/xskb/xskb_list.do','/jsxsd/xskb/xskb_list'];
-  var sawLogin=false, sawResponse=false, partial=false;
+  var sawLogin=false, sawResponse=false;
   function next(){
     if(!steps.length){
       var again=scanCurrent(document,0);
       if(again){done(again.items,again.term);return;}
-      campusBridge.post(JSON.stringify({type:partial?'partial':sawResponse?'unparsed':sawLogin?'login':'network'}));
+      campusBridge.post(JSON.stringify(partial?{type:'partial',stat:partial}:{type:sawResponse?'unparsed':sawLogin?'login':'network'}));
       return;
     }
     fetch(steps.shift(),{credentials:'include',cache:'no-store'})
@@ -282,7 +292,7 @@ object WebScripts {
         sawResponse=true;
         var items=parseTable(doc);
         if(items&&items.length&&stat.skipped===0){done(items,termOf(doc));return;}
-        if(items&&items.length)partial=true;
+        if(items&&items.length && (!partial||items.length>partial.parsed))partial={parsed:items.length,skipped:stat.skipped,missingWeek:stat.missingWeek,missingSection:stat.missingSection};
         next();
       }).catch(function(){next();});
   }

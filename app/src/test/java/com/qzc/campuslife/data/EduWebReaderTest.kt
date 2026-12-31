@@ -65,6 +65,17 @@ class EduWebReaderTest {
         assertFalse(isEduIdentityLogin("https://evil.example/login"))
     }
 
+    @Test fun assistedFillOnlyUsesOfficialSchoolLoginAndRegisteredCallback() {
+        assertTrue(canAssistEduLogin(EDU_COMPAT_LOGIN_URL))
+        assertTrue(canAssistEduLogin("https://sso.nnnu.edu.cn/login?service=http%3A%2F%2Fjw.nnnu.edu.cn%2Fjsxsd%2Fsso.jsp%3Bjsxsd%3Dexample"))
+        assertTrue(canAssistEduLogin(EDU_OFFICIAL_URL))
+        assertFalse(canAssistEduLogin(EDU_COMPAT_TRADITIONAL_URL))
+        assertFalse(canAssistEduLogin("https://sso.nnnu.edu.cn/login?service=https%3A%2F%2Fevil.example%2F"))
+        assertFalse(canAssistEduLogin("https://sso.nnnu.edu.cn/login?service=http%3A%2F%2Fjw.nnnu.edu.cn%2Fother"))
+        assertFalse(canAssistEduLogin("https://sso.nnnu.edu.cn/login"))
+        assertFalse(canAssistEduLogin("https://sso.nnnu.edu.cn/login?service=http%3A%2F%2Fjw.nnnu.edu.cn%2Fsso.jsp&service=https%3A%2F%2Fevil.example"))
+    }
+
     @Test fun backgroundRefreshUsesOfficialQueryEndpoint() {
         assertEquals("/jsxsd/xskb/xskb_list.do", eduQueryPath(EduReadKind.COURSES))
         assertEquals("/jsxsd/xsks/xsksap_query", eduQueryPath(EduReadKind.EXAMS))

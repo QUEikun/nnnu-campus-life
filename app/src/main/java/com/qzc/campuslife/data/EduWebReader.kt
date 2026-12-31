@@ -53,6 +53,19 @@ internal fun isEduSsoCallback(url: String?): Boolean = runCatching {
         uri.rawQuery.orEmpty().split('&').any { it.substringBefore('=').equals("ticket", true) }
 }.getOrDefault(false)
 
+internal fun canAssistEduLogin(url: String?): Boolean = runCatching {
+    val u = URI(url.orEmpty())
+    if (u.scheme != "https" || u.userInfo != null || u.port !in listOf(-1, 443)) return false
+    if (u.host == "jw.nnnu.edu.cn") return u.path in listOf("/jsxsd", "/jsxsd/")
+    if (u.host != "sso.nnnu.edu.cn" || u.path != "/login") return false
+    val values = u.rawQuery.orEmpty().split('&').filter { it.substringBefore('=') == "service" }
+    if (values.size != 1) return false
+    val service = URI(java.net.URLDecoder.decode(values.single().substringAfter('='), "UTF-8"))
+    eduOrigin(service.toString(), true) != null &&
+      service.path.substringBefore(';') in listOf("/sso.jsp", "/jsxsd/sso.jsp") &&
+      service.rawQuery == null && service.rawFragment == null
+}.getOrDefault(false)
+
 internal fun isEduIdentityLogin(url: String?): Boolean = runCatching {
     val uri = URI(url.orEmpty())
     isEduBrowserUrl(url) && uri.host.equals("sso.nnnu.edu.cn", true) && uri.path == "/login"
@@ -228,7 +241,8 @@ internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, all
               var r=JSON.parse(raw);
               if(r.type==='grabbed') window[$key]=JSON.stringify({type:'grabbed',items:r.items,stat:r.stat,term:r.term,emptyConfirmed:r.emptyConfirmed});
               else if(r.type==='login') window[$key]=JSON.stringify({type:'login'});
-              else if(r.type==='html'||r.type==='unparsed'||r.type==='network'||r.type==='partial') window[$key]=JSON.stringify({type:r.type});
+              else if(r.type==='partial') window[$key]=JSON.stringify({type:'partial',stat:r.stat});
+              else if(r.type==='html'||r.type==='unparsed'||r.type==='network') window[$key]=JSON.stringify({type:r.type});
             }catch(e){}
           }};
           $parser;
@@ -250,7 +264,13 @@ internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, all
             "grabbed" -> payload
             "login" -> error("教务登录已失效，请重新登录")
             "network" -> error("教务查询接口无响应，原数据已保留；可打开官方查询页后再读取")
-            "partial" -> error("识别到课表但部分课程未完整解析，原课表已保留")
+            "partial" -> {
+                val stat = payload.optJSONObject("stat")
+                val parsed = stat?.optInt("parsed") ?: 0
+                val weeks = stat?.optInt("missingWeek") ?: 0
+                val sections = stat?.optInt("missingSection") ?: 0
+                error("已识别 ${parsed} 节，缺周次 ${weeks} 格、缺节次 ${sections} 格；原课表已保留")
+            }
             "unparsed" -> error("已连接教务，但未识别到查询表格；请打开官方查询页后再读取")
             else -> error("未读到可确认的教务数据，原数据已保留；可进入官方网页查看后重试")
         }

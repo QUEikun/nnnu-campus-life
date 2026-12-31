@@ -103,12 +103,14 @@ internal fun EduPortalScreen(
     val prefs = remember(ctx) { IcsStore.prefs(ctx) }
     val scope = rememberCoroutineScope()
     val finish by rememberUpdatedState(onImported)
-    var mode by remember { mutableStateOf(EduLoginMode.SCHOOL_SSO) }
+    var mode by remember { mutableStateOf(EduLoginMode.ASSISTED) }
     var accepted by remember { mutableStateOf(prefs.getBoolean(EDU_COMPAT_ACK, false)) }
     var confirmTraditional by remember { mutableStateOf(false) }
     var user by remember { mutableStateOf(decodeEduAccount(prefs.getString(KEY_USER, "") ?: "")) }
     var pass by remember { mutableStateOf("") }
-    var accountOpen by remember { mutableStateOf(false) }
+    var accountOpen by remember {
+        mutableStateOf(user.isBlank() || decodePass(prefs.getString(KEY_PASS, "") ?: "").isBlank())
+    }
     var view by remember { mutableStateOf<WebView?>(null) }
     var status by remember { mutableStateOf("正在打开学校官方教务网页…") }
     var loading by remember { mutableStateOf(true) }
@@ -127,6 +129,7 @@ internal fun EduPortalScreen(
     var fallbackAvailable by remember { mutableStateOf(false) }
     var fallbackOpen by remember { mutableStateOf(false) }
     var queryFallbackUsed by remember { mutableStateOf(false) }
+    var autoFillGeneration by remember { mutableStateOf(-1) }
 
     val itemName = if (kind == EduReadKind.COURSES) "课表" else "考试安排"
     fun startUrl() = if (mode == EduLoginMode.PAGE && traditionalAllowed)
@@ -218,56 +221,86 @@ internal fun EduPortalScreen(
         }
     }
 
+    suspend fun fillEduAccount(web: WebView, account: String, password: String, manual: Boolean): String? {
+        if (!canAssistEduLogin(web.url)) return "blocked"
+        return web.evaluateEdu("""
+            (function(u,p,manual){
+              var orig=location.origin, path=location.pathname;
+              if(orig==='https://sso.nnnu.edu.cn'){
+                if(path!=='/login')return 'blocked';
+                try{
+                  var values=new URL(location.href).searchParams.getAll('service');
+                  if(values.length!==1)return 'blocked';
+                  var service=new URL(values[0]);
+                  if(!['http://jw.nnnu.edu.cn','https://jw.nnnu.edu.cn'].includes(service.origin) ||
+                     service.username||service.password||service.search||service.hash ||
+                     !['/sso.jsp','/jsxsd/sso.jsp'].includes(service.pathname.split(';')[0]))return 'blocked';
+                }catch(e){return 'blocked';}
+              }else if(orig!=='https://jw.nnnu.edu.cn'||!['/jsxsd','/jsxsd/'].includes(path))return 'blocked';
+              var root=orig==='https://sso.nnnu.edu.cn' ? document.getElementById('login-username') : document.getElementById('loginForm');
+              if(!root)return 'noform';
+              var visible=function(n){return n&&!n.disabled&&!n.readOnly&&(n.offsetWidth||n.offsetHeight)};
+              var us=Array.from(root.querySelectorAll('input[type=text],input[type=tel],input[autocomplete=username],input:not([type])'))
+                .filter(function(n){return visible(n)&&!/验证码|校验码|动态码|captcha|verify|sms|code/i.test((n.id||'')+' '+(n.name||'')+' '+(n.placeholder||''));});
+              var ps=Array.from(root.querySelectorAll('input[type=password]')).filter(visible);
+              if(us.length!==1||ps.length!==1)return 'noform';
+              var ue=us[0],pe=ps[0];
+              if(ue.form!==pe.form)return 'blocked';
+              if(pe.form){try{if(new URL(pe.form.getAttribute('action')||location.href,location.href).origin!==orig)return 'blocked'}catch(e){return 'blocked'}}
+              else if(orig!=='https://sso.nnnu.edu.cn')return 'blocked';
+              var set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+              function put(el,v){if(!manual&&el.value)return;set.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
+              put(ue,u);put(pe,p);
+              return 'filled';
+            })(${JSONObject.quote(account)},${JSONObject.quote(password)},$manual)
+        """.trimIndent())
+    }
+
     fun fillSavedAccount() {
         val web = view ?: return
         if (user.isBlank() || pass.isBlank()) {
             status = "请先填写学号与密码（仅保存在本机）"
             return
         }
-        // Save locally even if the portal is temporarily unavailable.
-        // Filling is separate and limited to a validated HTTPS form; never submit or solve CAPTCHA.
         val account = user.trim()
         val password = pass
-        // Encrypt before persisting. A failed encryption must not store plaintext.
         runCatching {
             val encoded = encodePass(password)
             val encodedAccount = encodePass(account)
-            require(encoded.startsWith("v2:") && encodedAccount.startsWith("v2:")) { "账号或密码无法安全保存" }
+            require(encoded.startsWith("v2:") && encodedAccount.startsWith("v2:"))
             prefs.edit().putString(KEY_USER, encodedAccount).putString(KEY_PASS, encoded)
                 .putString(KEY_URL, EDU_OFFICIAL_URL).apply()
         }.onFailure {
             status = "账号安全保存失败，仍可在官方网页手动登录"
             return
         }
-        val login = runCatching { java.net.URI(web.url.orEmpty()) }.getOrNull()
-        if (login?.scheme != "https" || login.host !in listOf("jw.nnnu.edu.cn", "sso.nnnu.edu.cn") ||
-            login.port !in listOf(-1, 443)) {
-            status = "账号密码已加密保存在本机；HTTP 页面不会自动填入密码"
-            return
-        }
         scope.launch {
-            val response = web.evaluateEdu("""
-                (function(u,p){
-                  var orig=location.origin;
-                  if(orig!=='https://jw.nnnu.edu.cn' && orig!=='https://sso.nnnu.edu.cn')return 'blocked';
-                  if(orig==='https://sso.nnnu.edu.cn' && location.pathname!=='/login')return 'blocked';
-                  var visible=function(n){return n && !n.disabled && !n.readOnly && (n.offsetWidth||n.offsetHeight)};
-                  var us=Array.from(document.querySelectorAll('#userAccount,input[name=userAccount],input[name=username],input#username,input#loginName,input[name=loginName]')).filter(visible);
-                  var ps=Array.from(document.querySelectorAll('#userPassword,input[name=userPassword],input[name=password],input#password')).filter(n=>visible(n)&&n.type==='password');
-                  if(us.length!==1||ps.length!==1)return 'noform';
-                  var ue=us[0],pe=ps[0];
-                  if(ue.form!==pe.form||!pe.form)return 'blocked';
-                  try{if(new URL(pe.form.getAttribute('action')||location.href,location.href).origin!==orig)return 'blocked'}catch(e){return 'blocked'}
-                  var set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
-                  set.call(ue,u);ue.dispatchEvent(new Event('input',{bubbles:true}));ue.dispatchEvent(new Event('change',{bubbles:true}));
-                  set.call(pe,p);pe.dispatchEvent(new Event('input',{bubbles:true}));pe.dispatchEvent(new Event('change',{bubbles:true}));
-                  return 'filled';
-                })(${JSONObject.quote(account)},${JSONObject.quote(password)})
-            """.trimIndent())
-            status = if (response == "filled") "账号密码已辅助填入，请完成网页验证码并亲自点击登录"
-                else "账号密码已加密保存在本机；未识别到安全表单，请在学校网页手动登录"
-            if (response == "filled") accountOpen = false
+            val response = fillEduAccount(web, account, password, manual = true)
+            status = when(response) {
+                "filled" -> "账号密码已辅助填入，请完成网页验证码并亲自点击登录"
+                "blocked" -> "账号密码已加密保存在本机；请在学校 HTTPS 认证页辅助填表"
+                else -> "账号密码已保存在本机；学校表单尚未就绪，可手动填写"
+            }
+            if (response == "filled") { accountOpen = false; pass = "" }
         }
+    }
+
+    suspend fun autoFillSavedAccount(web: WebView, g: Int): Boolean {
+        if (mode != EduLoginMode.ASSISTED || autoFillGeneration == g || !canAssistEduLogin(web.url)) return false
+        val account = decodeEduAccount(prefs.getString(KEY_USER, "") ?: "")
+        val password = decodePass(prefs.getString(KEY_PASS, "") ?: "")
+        if (account.isBlank() || password.isBlank()) { accountOpen = true; return false }
+        autoFillGeneration = g
+        repeat(12) {
+            if (view !== web || generation != g || mainError || mode != EduLoginMode.ASSISTED) return false
+            when(fillEduAccount(web, account, password, manual = false)) {
+                "filled" -> { accountOpen = false; pass = ""; return true }
+                "blocked" -> return false
+            }
+            delay(400)
+        }
+        fallbackAvailable = true
+        return false
     }
 
     fun openOfficialBrowser() {
@@ -480,6 +513,11 @@ internal fun EduPortalScreen(
                                     }
                                     if (view !== v || g != generation || mainError) return@launch
                                     val current = v.url ?: url
+                                    if (canAssistEduLogin(current) && autoFillSavedAccount(v, g)) {
+                                        status = "已自动辅助填表，请按学校网页提示完成验证并点击登录"
+                                        return@launch
+                                    }
+                                    if (view !== v || g != generation || mainError) return@launch
                                     when {
                                         state == "service_unavailable" -> {
                                             mainError = true
