@@ -8,7 +8,7 @@
 
 ## 直接装 APK（不动源码）
 
-[下载安装 v0.63](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.63) · [历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
+[下载安装 v0.69](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.69) · [历史版本 v0.63](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.63) · [历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
 
 Android 8.0 及以上。开发人员为 **人智院数据qzc**。
 
@@ -31,7 +31,14 @@ gradle assembleDebug --console=plain
 
 环境：AGP 8.7.3 / Kotlin 2.0.21 / Gradle 8.9 / compileSdk 35 / minSdk 26 / targetSdk 35。
 
-## v0.65（开发分支，未发布）
+## v0.69
+
+- 首页将日历、下一节课、今日日程、考试与校园网状态整合进一张紧凑大卡片；常用服务保留两列布局，在已测试真机首屏完整显示四项。
+- 流畅模式关闭全局和 Dock 液态玻璃；退出流畅模式不会自动恢复玻璃，两个开关可独立手动开启。
+- 原地刷新、三种教务登录入口、宿舍电费官方网页入口；真实授权页面解析仍需在可访问学校服务的网络验证。
+- 44 项 JVM 单元测试通过；同签名覆盖真机验证成功，原有数据保留。
+
+## v0.65（开发历史）
 
 - 我的页面新增流畅模式和独立 Dock 液态玻璃开关；可同时关闭全局和 Dock 玻璃，保留胶囊的轻量位移与高刷新率请求。
 - 顶部状态栏统一柔化；首页日历及下一节课卡片缩短，日程列表独立显示；天气来源移至详情。
@@ -49,7 +56,7 @@ gradle assembleDebug --console=plain
 
 从首页头像进入「我的 → 通用 → 主题」，可选雾蓝、青瓷、琥珀、暮紫。玻璃底纹和界面强调色随选项即时更新，主题选择保存在本机并适配系统浅深色。「关于」显示开发人员署名，首页底部仅显示版本号。
 
-## UI 改版预览（开发分支，未发布正式版）
+## UI 改版开发历史
 
 - 首页「我的 → 通用 → 全局液态玻璃」默认开启，控制全应用的主题玻璃卡片、按钮与容器材质；关闭恢复普通材质。底部悬浮导航始终保留独立玻璃采样，四页内容自然滑入胶囊下方，点按时选中圆润胶囊平滑滑动；拖动时跟随手指轻微拉伸、松手回弹吸附；低配或系统关闭动画时简化渲染。顶部状态栏与内容同背景，首页滚动时局部采样模糊并渐隐，静止时完全清晰。应用在前台按系统刷新率上限请求受支持的无缝高刷模式（不写入系统设置，最终以设备调度为准）。
 
