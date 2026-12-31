@@ -14,8 +14,9 @@ class CampusPaletteTest {
         return (values[1] + .05f) / (values[0] + .05f)
     }
 
-    @Test fun festiveThemesHaveReadableTextInBothModes() {
-        listOf(CampusPalette.NewYear, CampusPalette.PineBamboo, CampusPalette.StarNewYear).forEach { palette ->
+    @Test fun fullSurfaceThemesHaveReadableTextInBothModes() {
+        listOf(CampusPalette.NewYear, CampusPalette.PineBamboo, CampusPalette.StarNewYear,
+            CampusPalette.SakuraMist, CampusPalette.SeaSalt, CampusPalette.MorningApricot, CampusPalette.InkStone).forEach { palette ->
             listOf(false, true).forEach { dark ->
                 val colors = palette.applyTo(
                     if (dark) darkColorScheme() else lightColorScheme(), dark
@@ -41,6 +42,8 @@ class CampusPaletteTest {
     @Test fun paletteIdsAreUniqueAndLegacyIdsRemainStable() {
         val ids = CampusPalette.entries.map { it.id }
         assertEquals(ids.size, ids.toSet().size)
+        assertEquals("new_year", ids.first())
+        assertTrue(ids.containsAll(listOf("sakura_mist", "sea_salt", "morning_apricot", "ink_stone")))
         assertTrue(ids.containsAll(listOf("blue", "jade", "amber", "violet", "new_year", "pine_bamboo", "star_new_year")))
     }
 }
