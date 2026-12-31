@@ -8,7 +8,7 @@
 
 ## 直接装 APK（不动源码）
 
-[下载安装 v0.69](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.69) · [历史版本 v0.63](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.63) · [历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
+[下载安装 v0.74 新年优化版](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.74) · [历史版本 v0.69](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.69) · [历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
 
 Android 8.0 及以上。开发人员为 **人智院数据qzc**。
 
@@ -25,19 +25,19 @@ Android 8.0 及以上。开发人员为 **人智院数据qzc**。
 
 ```powershell
 $env:JAVA_HOME="C:\path\to\jdk21"
-gradle assembleDebug --console=plain
-# 产物：app\build\outputs\apk\debug\app-debug.apk
+gradle assembleRelease --console=plain
+# 产物：app\build\outputs\apk\release\app-release.apk
 ```
 
 环境：AGP 8.7.3 / Kotlin 2.0.21 / Gradle 8.9 / compileSdk 35 / minSdk 26 / targetSdk 35。
 
-## v0.74（开发验证版）
+## v0.74（新年优化版）
 
 - 正式 Release 构建启用 R8 代码优化和资源裁剪，关闭调试模式；保留原有网页桥接方法。保留本机已有的签名以支持无损覆盖，签名密钥不入仓库。
 - 静止控件不再创建多余动画层；竖向滑动期间暂停横向语录动画，停下后恢复。服务卡片点击时才计算转场坐标，首页两处待办展示共用同一数据订阅。
 - 保留 v0.71 的新年红、松竹青、星河迎新、新年图标和问候，以及 v0.73 的顶部渐隐、独立玻璃开关和资源释放优化。
 - 同一真机、同一主题及相同三次上下滑动流程（预热后两轮）：P95 帧耗时由 19–20ms 降至 10–11ms；PSS 从约 173–184 MiB 到 115–117 MiB。APK 从 13.83 MB 到 1.95 MB。实测仅代表该手机和测试场景，不保证所有手机恒定帧率。
-- 本机性能包通过 Debug/Release 各 50 项单元测试，首页、课表、考试和我的页面真机验证。正式发布前仍需验证学校授权网页和其它机型。
+- Debug/Release 各 50 项单元测试及 Release Lint 致命问题检查均通过，首页、课表、考试和我的页面真机验证。学校授权网页与其它机型仍需独立验证。
 ## v0.69
 
 - 首页将日历、下一节课、今日日程、考试与校园网状态整合进一张紧凑大卡片；常用服务保留两列布局，在已测试真机首屏完整显示四项。
