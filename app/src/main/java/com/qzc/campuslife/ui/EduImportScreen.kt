@@ -73,21 +73,15 @@ private enum class EduLoginMode { PAGE, ASSISTED, SCHOOL_SSO }
 
 /** The first choice is always the official website. All verification is completed by the user. */
 @Composable
-fun EduImportScreen(
+internal fun EduImportScreen(
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit,
-    onImported: (List<EduCourse>) -> Unit
+    onImported: (CourseCapture) -> Unit
 ) {
     val context = LocalContext.current
     EduPortalScreen(EduReadKind.COURSES, modifier, onDismiss) { payload ->
-        val courses = parseEduCourses(payload)
-        require(courses.isNotEmpty() && courses.size == payload.optJSONArray("items")?.length() &&
-            (payload.optJSONObject("stat")?.optInt("skipped") ?: 0) == 0) {
-            "课表未完整解析，原课表未改动。请进入网页的课表页后重试。"
-        }
-        val termMatches = eduTermMatches(payload.optString("term"), IcsStore.semesterStart(context))
-        require(termMatches != false) { "网页的课表学期与当前学期不一致，请切换到对应学期后再导入。" }
-        onImported(courses)
+        val capture = parseCourseCapture(payload, IcsStore.semesterStart(context))
+        onImported(capture)
     }
 }
 

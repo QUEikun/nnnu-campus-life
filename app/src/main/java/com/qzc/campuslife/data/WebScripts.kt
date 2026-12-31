@@ -239,6 +239,20 @@ object WebScripts {
     campusBridge.post(JSON.stringify({type:'grabbed',items:items,stat:stat,term:term||''}));
   }
   var partial=null;
+  function retainPartial(items,term){
+    if(!items||!items.length)return;
+    var candidate={items:items,term:term||'',stat:Object.assign({},stat)};
+    if(!partial){partial=candidate;return;}
+    // Never mix semesters without an explicit matching term.
+    if(candidate.term && candidate.term===partial.term){
+      var records=new Map();
+      partial.items.concat(candidate.items).forEach(function(i){records.set(i.d+'|'+i.s+'|'+i.t+'|'+i.wt,i);});
+      var merged=Array.from(records.values());
+      if(candidate.stat.skipped<partial.stat.skipped)partial=candidate;
+      partial.items=merged;
+      partial.stat.parsed=merged.length;
+    }else if(candidate.items.length>partial.items.length){partial=candidate;}
+  }
   function scanCurrent(root,depth){
     if(!root || depth>4)return null;
     try{
@@ -246,7 +260,7 @@ object WebScripts {
       if(!isLogin(root)){
         var items=parseTable(root);
         if(items && items.length && stat.skipped===0)return {items:items,term:termOf(root)};
-        if(items&&items.length&&(!partial||items.length>partial.parsed))partial={parsed:items.length,skipped:stat.skipped,missingWeek:stat.missingWeek,missingSection:stat.missingSection};
+        retainPartial(items,termOf(root));
       }
       var frames=root.querySelectorAll('frame,iframe');
       for(var j=0;j<frames.length;j++){
@@ -278,7 +292,7 @@ object WebScripts {
     if(!steps.length){
       var again=scanCurrent(document,0);
       if(again){done(again.items,again.term);return;}
-      campusBridge.post(JSON.stringify(partial?{type:'partial',stat:partial}:{type:sawResponse?'unparsed':sawLogin?'login':'network'}));
+      campusBridge.post(JSON.stringify(partial?{type:'grabbed',items:partial.items,term:partial.term,stat:partial.stat}:{type:sawResponse?'unparsed':sawLogin?'login':'network'}));
       return;
     }
     fetch(steps.shift(),{credentials:'include',cache:'no-store'})
@@ -292,7 +306,7 @@ object WebScripts {
         sawResponse=true;
         var items=parseTable(doc);
         if(items&&items.length&&stat.skipped===0){done(items,termOf(doc));return;}
-        if(items&&items.length && (!partial||items.length>partial.parsed))partial={parsed:items.length,skipped:stat.skipped,missingWeek:stat.missingWeek,missingSection:stat.missingSection};
+        retainPartial(items,termOf(doc));
         next();
       }).catch(function(){next();});
   }

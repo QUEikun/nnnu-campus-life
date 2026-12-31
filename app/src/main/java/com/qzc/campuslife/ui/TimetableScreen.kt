@@ -16,6 +16,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +43,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import com.qzc.campuslife.ui.CampusButton as Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import com.qzc.campuslife.ui.CampusOutlinedButton as OutlinedButton
@@ -71,6 +75,8 @@ import com.qzc.campuslife.data.Bell
 import com.qzc.campuslife.data.CalendarExport
 import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.EduFileParser
+import com.qzc.campuslife.data.EduCourse
+import com.qzc.campuslife.data.refreshTimetableInBackground
 import com.qzc.campuslife.data.EduStore
 import com.qzc.campuslife.data.IcsParser
 import com.qzc.campuslife.data.IcsStore
@@ -112,6 +118,13 @@ fun TimetableScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     var showMore by rememberSaveable { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    var supplementing by remember { mutableStateOf(false) }
+    var captureMissing by remember { mutableIntStateOf(EduStore.captureMissing(ctx)) }
+    var manualEditorOpen by remember { mutableStateOf(false) }
+    var manualManagerOpen by remember { mutableStateOf(false) }
+    var editingManual by remember { mutableStateOf<EduCourse?>(null) }
+    var initialManualDay by remember { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
+    var initialManualSection by remember { mutableStateOf("1-2") }
     val refreshScope = rememberCoroutineScope()
     var page by rememberSaveable { mutableStateOf(if (autoOpenLogin) PAGE_LOGIN else PAGE_GRID) }
     val calPermLauncher = rememberLauncherForActivityResult(
@@ -145,6 +158,7 @@ fun TimetableScreen(
         semesterStart = IcsStore.semesterStart(ctx)
         occurrences = buildAll(semesterStart)
         semesterList = runCatching { SemesterStore.entries(ctx) }.getOrNull()
+        captureMissing = EduStore.captureMissing(ctx)
         if (resetWeek) week = currentWeekOf(semesterStart)
         DataHooks.afterTimetableChanged(ctx)
     }
@@ -154,17 +168,23 @@ fun TimetableScreen(
         Toast.makeText(ctx, error.message ?: "课表保存失败", Toast.LENGTH_LONG).show()
     }
 
-    fun refreshInPlace() {
+    fun refreshInPlace(supplement: Boolean = false) {
         if (refreshing) return
         refreshing = true
+        supplementing = supplement
         refreshScope.launch {
             try {
-                onRefreshTimetable?.invoke()
+                if (supplement) refreshTimetableInBackground(ctx, supplement = true) else onRefreshTimetable?.invoke()
                 reloadSemester(resetWeek = false)
                 ctx.feedback(Touch.Select)
                 Toast.makeText(
                     ctx,
-                    if (onRefreshTimetable == null) "已刷新本地课表" else "课表已刷新",
+                    when {
+                        captureMissing > 0 -> "已保存识别课程，仍有 ${captureMissing} 处待补"
+                        supplement -> "补抓完成，已合并课程"
+                        onRefreshTimetable == null -> "已刷新本地课表"
+                        else -> "课表已刷新"
+                    },
                     Toast.LENGTH_SHORT
                 ).show()
             } catch (cancelled: CancellationException) {
@@ -174,6 +194,7 @@ fun TimetableScreen(
                 Toast.makeText(ctx, error.message ?: "刷新失败，已保留原课表", Toast.LENGTH_LONG).show()
             } finally {
                 refreshing = false
+                supplementing = false
             }
         }
     }
@@ -258,16 +279,15 @@ fun TimetableScreen(
             EduImportScreen(
                 modifier = Modifier.weight(1f).padding(bottom = bottomInset),
                 onDismiss = { page = PAGE_GRID; onLoginFinished(false) },
-                onImported = { courses ->
-                    runCatching { EduStore.save(ctx, courses) }.onSuccess {
-                        reloadSemester()
-                        page = PAGE_GRID
-                        Toast.makeText(ctx, "已导入 ${courses.size} 门课，课表与提醒已更新", Toast.LENGTH_SHORT).show()
-                        onLoginFinished(true)
-                    }.onFailure {
-                        showImportError(it)
-                        onLoginFinished(false)
-                    }
+                onImported = { capture ->
+                    val merged = EduStore.saveCapture(ctx, capture)
+                    reloadSemester(resetWeek = false)
+                    page = PAGE_GRID
+                    val message = if (capture.missing > 0)
+                        "已保存 ${capture.courses.size} 条课程，仍有 ${capture.missing} 处待补；原课表保留"
+                    else "已导入 ${merged.size} 条课程，课表与提醒已更新"
+                    Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+                    onLoginFinished(true)
                 }
             )
             return@Column
@@ -283,20 +303,36 @@ fun TimetableScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(onClick = ::refreshInPlace, enabled = !refreshing) {
-                    if (refreshing) {
+                OutlinedButton(onClick = { refreshInPlace() }, enabled = !refreshing, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    if (refreshing && !supplementing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp
                         )
                         Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (refreshing) "刷新中" else "刷新课表")
+                    Text(if (refreshing && !supplementing) "刷新中" else "刷新课表")
                 }
+                OutlinedButton(onClick = { refreshInPlace(supplement = true) }, enabled = !refreshing,
+                    contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    Text(if (refreshing && supplementing) "补抓中" else "补抓课表", maxLines = 1)
+                }
+                TextButton(onClick = {
+                    editingManual = null
+                    initialManualDay = LocalDate.now().dayOfWeek.value
+                    initialManualSection = "1-2"
+                    manualEditorOpen = true
+                }, enabled = !refreshing, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("补课") }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { showMore = !showMore }) {
                     Text(if (showMore) "收起 ▲" else "更多 ▼")
                 }
+            }
+
+            if (captureMissing > 0) {
+                Text("已保留识别及原有课程 · 网页仍有 ${captureMissing} 处待补",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp))
             }
 
             AnimatedVisibility(
@@ -313,6 +349,7 @@ fun TimetableScreen(
                 ) {
                     OutlinedButton(onClick = { week = currentWeekOf(semesterStart); showMore = false }) { Text("回到本周") }
                     OutlinedButton(onClick = { showStartDialog = true }, enabled = !refreshing) { Text("改学期起始") }
+                    OutlinedButton(onClick = { manualManagerOpen = true }, enabled = !refreshing) { Text("管理补课") }
                     OutlinedButton(
                         onClick = { importLauncher.launch(arrayOf("*/*")) },
                         enabled = !refreshing
@@ -340,29 +377,71 @@ fun TimetableScreen(
             val weekCourses = occurrences.filter { it.week == week }
 
             if (weekCourses.isEmpty()) {
-                Column(
-                    Modifier.fillMaxSize().padding(top = 40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("这一周没有课")
-                    if (occurrences.isEmpty()) {
-                        Text(
-                            "可刷新课表，或从教务登录、更多中的导入文件添加课程。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
+                Text("本周暂无课程，点击空格可补录", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
+            }
+            WeekGrid(
+                weekCourses = weekCourses,
+                monday = semesterStart.plusWeeks((week - 1).toLong()),
+                modifier = Modifier.fillMaxSize().padding(top = 4.dp),
+                bottomInset = bottomInset,
+                onAddCourse = { day, section ->
+                    if (!refreshing) {
+                        editingManual = null
+                        initialManualDay = day
+                        initialManualSection = section
+                        manualEditorOpen = true
                     }
                 }
-            } else {
-                WeekGrid(
-                    weekCourses = weekCourses,
-                    monday = semesterStart.plusWeeks((week - 1).toLong()),
-                    modifier = Modifier.fillMaxSize().padding(top = 4.dp),
-                    bottomInset = bottomInset
-                )
-            }
+            )
         }
+    }
+
+    if (manualEditorOpen) {
+        ManualCourseEditor(editingManual, initialManualDay, initialManualSection, week,
+            onDismiss = { manualEditorOpen = false },
+            onSave = { course ->
+                runCatching { EduStore.saveManual(ctx, course, editingManual) }.onSuccess {
+                    reloadSemester(resetWeek = false)
+                    manualEditorOpen = false
+                    Toast.makeText(ctx, "手动课程已保存", Toast.LENGTH_SHORT).show()
+                }.onFailure(::showImportError)
+            })
+    }
+    if (manualManagerOpen) {
+        val manualRows = EduStore.load(ctx).filter { it.manual }
+        AlertDialog(onDismissRequest = { manualManagerOpen = false },
+            title = { Text("管理手动补课") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (manualRows.isEmpty()) Text("还没有手动补录的课程")
+                    manualRows.forEach { course ->
+                        Column {
+                            Text(course.title, style = MaterialTheme.typography.titleSmall)
+                            Text("${dayNames[course.day - 1]} · ${course.section} · 第 ${course.weeks.joinToString(",")} 周",
+                                style = MaterialTheme.typography.bodySmall)
+                            Row {
+                                TextButton(onClick = {
+                                    editingManual = course
+                                    initialManualDay = course.day
+                                    initialManualSection = course.section.removePrefix("第").removeSuffix("节")
+                                    manualManagerOpen = false
+                                    manualEditorOpen = true
+                                }) { Text("编辑") }
+                                TextButton(onClick = {
+                                    runCatching { EduStore.removeManual(ctx, course) }.onSuccess {
+                                        reloadSemester(resetWeek = false)
+                                        manualManagerOpen = false
+                                    }.onFailure(::showImportError)
+                                }) { Text("删除") }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { manualManagerOpen = false }) { Text("完成") } })
     }
 
     val semesters = semesterList
@@ -408,6 +487,60 @@ fun TimetableScreen(
 }
 
 @Composable
+private fun ManualCourseEditor(
+    existing: EduCourse?, initialDay: Int, initialSection: String, currentWeek: Int,
+    onDismiss: () -> Unit, onSave: (EduCourse) -> Unit
+) {
+    var title by remember { mutableStateOf(existing?.title.orEmpty()) }
+    var place by remember { mutableStateOf(existing?.place.orEmpty()) }
+    var day by remember { mutableIntStateOf(initialDay.coerceIn(1, 7)) }
+    var section by remember { mutableStateOf(initialSection) }
+    var weeks by remember { mutableStateOf(existing?.weeks?.joinToString(",") ?: currentWeek.coerceIn(1, 25).toString()) }
+    var openDay by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "补录课程" else "编辑补录课程") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("课程名称") }, singleLine = true)
+                OutlinedTextField(place, { place = it }, label = { Text("教室（可选）") }, singleLine = true)
+                Box {
+                    OutlinedButton(onClick = { openDay = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(dayNames[day - 1] + " ▼")
+                    }
+                    DropdownMenu(expanded = openDay, onDismissRequest = { openDay = false }) {
+                        dayNames.forEachIndexed { i, value ->
+                            DropdownMenuItem(text = { Text(value) }, onClick = { day = i + 1; openDay = false })
+                        }
+                    }
+                }
+                OutlinedTextField(section, { section = it }, label = { Text("节次（如 3-4）") }, singleLine = true)
+                OutlinedTextField(weeks, { weeks = it }, label = { Text("周次（如 1-16 或 1,3,5）") }, singleLine = true)
+                Text("手动课程会随当前学期保存，教务刷新不会清除。", style = MaterialTheme.typography.bodySmall)
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            runCatching {
+                require(title.isNotBlank()) { "请输入课程名称" }
+                val m = Regex("^(?:第)?(\\d{1,2})(?:[-~至](\\d{1,2}))?节?$").matchEntire(section.trim())
+                    ?: error("请填写正确节次，例如 3-4")
+                val lo = m.groupValues[1].toInt()
+                val hi = m.groupValues[2].toIntOrNull() ?: lo
+                require(lo in 1..13 && hi in lo..13) { "节次应在 1～13 之间" }
+                require(weeks.isNotBlank() && weeks.all { it.isDigit() || it in "-~至，,、周单双第()（） " }) { "请填写有效周次" }
+                require(Regex("\\d+").findAll(weeks).all { (it.value.toIntOrNull() ?: 0) in 1..30 }) { "周次应在 1～30 之间" }
+                val parsed = EduStore.parseWeeks(weeks)
+                require(parsed.isNotEmpty()) { "请输入有效周次" }
+                val label = if (lo == hi) "第${lo}节" else "第${lo}-${hi}节"
+                EduCourse(title.trim(), place.trim(), day, label, parsed, manual = true)
+            }.onSuccess(onSave).onFailure { error = it.message ?: "请检查填写内容" }
+        }) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
+}
+
+@Composable
 private fun PageTab(
     text: String, selected: Boolean, modifier: Modifier = Modifier,
     enabled: Boolean = true, onClick: () -> Unit
@@ -426,7 +559,8 @@ private fun PageTab(
  * 左侧时间来自学校作息表（Bell），不是估算。
  */
 @Composable
-private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier: Modifier = Modifier, bottomInset: androidx.compose.ui.unit.Dp = 0.dp) {
+private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier: Modifier = Modifier,
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp, onAddCourse: (Int, String) -> Unit = { _, _ -> }) {
     var picked by remember { mutableStateOf<Pair<Int, Int?>?>(null) }
 
     val withBlock = weekCourses.map { it to Bell.blockOfLabel(it.sectionLabel)?.no }
@@ -468,7 +602,8 @@ private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier:
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = bottomInset)) {
             items(rowKeys) { key ->
                 val block = key?.let { Bell.blocks().getOrNull(it - 1) }
-                Row(Modifier.fillMaxWidth().height(64.dp)) {
+                val count = (1..7).maxOf { d -> byCell[d to key].orEmpty().size }.coerceAtLeast(1)
+                Row(Modifier.fillMaxWidth().height((64 * count).dp)) {
                     Box(Modifier.width(42.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
@@ -498,24 +633,21 @@ private fun WeekGrid(weekCourses: List<Occurrence>, monday: LocalDate, modifier:
                                     if (list.isEmpty()) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                                     else MaterialTheme.colorScheme.primaryContainer
                                 )
-                                .clickable(enabled = list.isNotEmpty()) { picked = d to key }
+                                .clickable(enabled = list.isNotEmpty() || block != null) {
+                                    if (list.isNotEmpty()) picked = d to key
+                                    else block?.let { onAddCourse(d, it.span) }
+                                }
                                 .padding(2.dp)
                         ) {
                             Column {
-                                list.take(1).forEach { c ->
+                                list.forEachIndexed { index, c ->
+                                    if (index > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                                     Text(
                                         c.title,
                                         fontSize = 9.sp,
                                         lineHeight = 11.sp,
-                                        maxLines = 3,
+                                        maxLines = 4,
                                         overflow = TextOverflow.Ellipsis,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                                if (list.size > 1) {
-                                    Text(
-                                        "+${list.size - 1}",
-                                        fontSize = 8.sp,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }

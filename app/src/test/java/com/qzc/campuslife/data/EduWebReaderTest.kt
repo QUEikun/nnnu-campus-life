@@ -90,6 +90,41 @@ class EduWebReaderTest {
         assertFalse(canTryEduFallback(EDU_OFFICIAL_SSO_URL, EDU_OFFICIAL_URL, false))
         assertFalse(canTryEduFallback(EDU_OFFICIAL_SSO_URL+"?ticket=example", EDU_OFFICIAL_SSO_URL, false))
     }
+    @Test fun partiallyParsedCoursesRemainUsableWithoutLosingCachedOrManualRows() {
+        val valid = EduCourse("模拟数学", "A101", 1, "第1-2节", listOf(1,2))
+        val cachedOther = EduCourse("模拟英语", "B101", 2, "第3-4节", listOf(1))
+        val manual = EduCourse("手动课程", "C101", 3, "第5节", listOf(1), manual = true)
+        val changed = valid.copy(place = "A102", weeks = listOf(2,3))
+        val result = mergeCapturedCourses(listOf(valid, cachedOther, manual), listOf(changed), true)
+        assertTrue(result.contains(cachedOther))
+        assertTrue(result.contains(manual))
+        assertTrue(result.contains(valid.copy(weeks = listOf(1))))
+        assertTrue(result.contains(changed))
+        assertEquals(4, result.size)
+    }
+
+    @Test fun completeCaptureReplacesOldOfficialRowsButPreservesManualRows() {
+        val old = EduCourse("旧课", "A", 1, "第1-2节", listOf(1))
+        val manual = old.copy(title = "手动补课", manual = true)
+        val fresh = old.copy(title = "新课", weeks = listOf(1,2))
+        assertEquals(listOf(fresh, manual), mergeCapturedCourses(listOf(old, manual), listOf(fresh), false))
+    }
+
+    @Test fun partialPayloadSavesValidRowsAndCountsMissingWithoutInventingCourses() {
+        val payload = JSONObject("""{"type":"grabbed","term":"2026-2027-1","stat":{"skipped":2},"items":[{"t":"模拟课程","p":"A101","d":1,"s":"第1-2节","wt":"1-3"},{"t":"坏行","d":0,"s":"第1节","wt":"1"}]}""")
+        val result = parseCourseCapture(payload, LocalDate.parse("2026-09-07"), LocalDate.parse("2026-12-31"))
+        assertEquals(1,result.courses.size)
+        assertEquals(3,result.missing)
+        assertEquals(listOf(1,2,3),result.courses.single().weeks)
+    }
+
+    @Test fun partialCaptureNeverCrossesSemester() {
+        val payload = JSONObject("""{"term":"2026-2027-2","stat":{"skipped":1},"items":[{"t":"模拟课程","d":1,"s":"第1节","wt":"1"}]}""")
+        assertThrows(IllegalArgumentException::class.java) {
+            parseCourseCapture(payload, LocalDate.parse("2026-09-07"), LocalDate.parse("2026-12-31"))
+        }
+    }
+
     @Test fun serverTermIsMatchedToSelectedSemester() {
         assertEquals(true, eduTermMatches("2026-2027-1", LocalDate.parse("2026-09-07")))
         assertEquals(false, eduTermMatches("2026-2027-2", LocalDate.parse("2026-09-07")))

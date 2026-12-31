@@ -65,4 +65,12 @@ class SemesterArchiveTest {
         assertEquals("2026-2027 学年 · 第一学期", defaultSemesterTitle(first))
         assertEquals("2026-2027 学年 · 第二学期", defaultSemesterTitle(second))
     }
+    @org.junit.Test fun partialStatusTravelsWithSemesterSnapshot() {
+        val start = java.time.LocalDate.parse("2026-09-07")
+        val initial = SemesterArchive.initial(start)
+        val live = TimetableSnapshot(start, edu = "[]", eduCaptureMissing = 4)
+        val backed = initial.backupBeforeReplacement(live, "测试", "backup")
+        val restored = SemesterArchive.decode(backed.encode())
+        org.junit.Assert.assertEquals(4, restored.entries.single { it.id == "backup" }.snapshot?.eduCaptureMissing)
+    }
 }

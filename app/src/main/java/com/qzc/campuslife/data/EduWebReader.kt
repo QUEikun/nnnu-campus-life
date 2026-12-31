@@ -293,6 +293,20 @@ internal fun parseEduCourses(payload: JSONObject): List<EduCourse> {
     }.distinct()
 }
 
+internal fun parseCourseCapture(payload: JSONObject, start: LocalDate, now: LocalDate = LocalDate.now()): CourseCapture {
+    val courses = parseEduCourses(payload)
+    val total = payload.optJSONArray("items")?.length() ?: 0
+    require(courses.isNotEmpty()) { "没有读到有效课程，原课表已保留" }
+    val missing = (payload.optJSONObject("stat")?.optInt("skipped") ?: 0).coerceAtLeast(0) +
+        (total - courses.size).coerceAtLeast(0)
+    val matches = eduTermMatches(payload.optString("term"), start)
+    require(matches != false) { "教务返回的学期与当前学期不一致，原课表已保留" }
+    if (matches == null) require(start <= now && now < start.plusWeeks(26)) {
+        "教务未提供可确认的学期，原课表已保留"
+    }
+    return CourseCapture(courses, missing)
+}
+
 internal fun parseEduExams(payload: JSONObject): List<ExamItem> {
     val items = payload.optJSONArray("items") ?: JSONArray()
     return (0 until items.length()).mapNotNull { i ->
@@ -326,12 +340,14 @@ internal fun eduTermMatches(term: String, start: LocalDate): Boolean? {
 private val backgroundReadLock = Mutex()
 
 /** Detached WebView using ONLY the browser's existing session; no credential reads/submits. */
-private suspend fun readEduInBackground(ctx: Context, kind: EduReadKind): JSONObject =
+private suspend fun readEduInBackground(ctx: Context, kind: EduReadKind, alternateCoursePath: Boolean = false): JSONObject =
     withContext(Dispatchers.Main) {
         val prefs = IcsStore.prefs(ctx)
         val allowCompat = prefs.getBoolean(EDU_COMPAT_ACK, false)
         val expectedOrigin = eduOrigin(prefs.getString(EDU_VERIFIED_ORIGIN, null), allowCompat)
-        val endpoint = expectedOrigin?.plus(eduQueryPath(kind))
+        val queryPath = if (kind == EduReadKind.COURSES && alternateCoursePath)
+            "/jsxsd/xskb/xskb_list" else eduQueryPath(kind)
+        val endpoint = expectedOrigin?.plus(queryPath)
         if (!prefs.getBoolean(EDU_VERIFIED_SESSION, false) || endpoint == null ||
             CookieManager.getInstance().getCookie(endpoint).isNullOrBlank()) {
             error("尚未登录教务，请先在教务登录页完成官方认证")
@@ -398,39 +414,30 @@ private suspend fun readEduInBackground(ctx: Context, kind: EduReadKind): JSONOb
         }
     }
 
-suspend fun refreshTimetableInBackground(ctx: Context) = backgroundReadLock.withLock {
+suspend fun refreshTimetableInBackground(ctx: Context, supplement: Boolean = false) = backgroundReadLock.withLock {
     val snapshot = withContext(Dispatchers.IO) {
         val (id, entries) = SemesterStore.entries(ctx)
         val entry = entries.single { it.id == id }
         require(!entry.backup) { "当前是历史备份学期，请切回当前学期后刷新" }
         Triple(id, entry.start, EduStore.lastUpdated(ctx))
     }
-    val payload = readEduInBackground(ctx, EduReadKind.COURSES)
-    val courses = parseEduCourses(payload)
-    val skipped = payload.optJSONObject("stat")?.optInt("skipped", 0) ?: 0
-    require(courses.isNotEmpty() && skipped == 0 &&
-        courses.size <= (payload.optJSONArray("items")?.length() ?: 0)) {
-        "教务课表未完整解析，原课表已保留"
-    }
-    require(payload.optJSONArray("items")?.length() == courses.size) {
-        "教务课表存在未识别课程，原课表已保留"
-    }
-    val matches = eduTermMatches(payload.optString("term"), snapshot.second)
-    require(matches != false) { "教务返回的学期与当前学期不一致，原课表已保留" }
-    // If the server does not report a recognizable term, do not overwrite a historical
-    // or future semester. Current term is the only safe fallback for the current-term URL.
-    if (matches == null) {
-        val now = LocalDate.now()
-        require(snapshot.second <= now && now < snapshot.second.plusWeeks(26)) {
-            "教务未提供可确认的学期，当前学期课表已保留"
-        }
-    }
+    val first = parseCourseCapture(readEduInBackground(ctx, EduReadKind.COURSES), snapshot.second)
+    val capture = if (supplement && first.missing > 0) {
+        try {
+            val second = parseCourseCapture(readEduInBackground(ctx, EduReadKind.COURSES, alternateCoursePath = true), snapshot.second)
+            if (second.missing == 0) second else CourseCapture(
+                mergeCapturedCourses(first.courses, second.courses, true),
+                minOf(first.missing, second.missing)
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+          catch (_: Exception) { first }
+    } else first
     withContext(Dispatchers.IO) {
         synchronized(SemesterStore) {
             val (id, entries) = SemesterStore.entries(ctx)
             require(id == snapshot.first && entries.single { it.id == id }.start == snapshot.second &&
                 EduStore.lastUpdated(ctx) == snapshot.third) { "学期或课表已更改，本次同步未覆盖原数据" }
-            EduStore.save(ctx, courses)
+            EduStore.saveCapture(ctx, capture)
         }
         DataHooks.afterTimetableChanged(ctx)
     }

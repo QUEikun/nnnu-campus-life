@@ -14,11 +14,12 @@ internal data class TimetableSnapshot(
     val ics: String? = null,
     val edu: String? = null,
     val icsUpdated: Long = 0L,
-    val eduUpdated: Long = 0L
+    val eduUpdated: Long = 0L,
+    val eduCaptureMissing: Int = -1
 ) {
     fun sameContent(other: TimetableSnapshot): Boolean =
         start == other.start && ics.orEmpty() == other.ics.orEmpty() &&
-            edu.orEmpty() == other.edu.orEmpty()
+            edu.orEmpty() == other.edu.orEmpty() && eduCaptureMissing == other.eduCaptureMissing
 }
 
 internal data class SemesterEntry(
@@ -70,6 +71,7 @@ internal data class SemesterArchive(val activeId: String, val entries: List<Seme
                             s.edu?.let { put("edu", it) }
                             put("icsUpdated", s.icsUpdated)
                             put("eduUpdated", s.eduUpdated)
+                            put("eduCaptureMissing", s.eduCaptureMissing)
                         })
                     }
                 })
@@ -93,7 +95,7 @@ internal data class SemesterArchive(val activeId: String, val entries: List<Seme
                         if (s.has("ics")) s.getString("ics") else null,
                         if (s.has("edu")) s.getString("edu") else null,
                         s.optLong("icsUpdated"),
-                        s.optLong("eduUpdated")
+                        s.optLong("eduUpdated"), s.optInt("eduCaptureMissing", -1)
                     )
                 }
                 SemesterEntry(item.getString("id"), item.getString("title"),
@@ -120,12 +122,13 @@ internal object SemesterStore {
     private const val KEY_START = "semester_start"
     private const val KEY_ICS_UPDATED = "ics_updated_at"
     private const val KEY_EDU_UPDATED = "edu_updated_at"
+    private const val KEY_EDU_MISSING = "edu_capture_missing"
 
     private fun live(ctx: Context): TimetableSnapshot {
         val p = IcsStore.prefs(ctx)
         return TimetableSnapshot(IcsStore.semesterStart(ctx), p.getString(KEY_ICS, null),
             p.getString(KEY_EDU, null), p.getLong(KEY_ICS_UPDATED, 0L),
-            p.getLong(KEY_EDU_UPDATED, 0L))
+            p.getLong(KEY_EDU_UPDATED, 0L), p.getInt(KEY_EDU_MISSING, -1))
     }
 
     private fun archive(ctx: Context, snapshot: TimetableSnapshot): SemesterArchive {
@@ -155,6 +158,7 @@ internal object SemesterStore {
         if (snapshot.edu == null) remove(KEY_EDU) else putString(KEY_EDU, snapshot.edu)
         if (snapshot.icsUpdated <= 0L) remove(KEY_ICS_UPDATED) else putLong(KEY_ICS_UPDATED, snapshot.icsUpdated)
         if (snapshot.eduUpdated <= 0L) remove(KEY_EDU_UPDATED) else putLong(KEY_EDU_UPDATED, snapshot.eduUpdated)
+        if (snapshot.eduCaptureMissing < 0) remove(KEY_EDU_MISSING) else putInt(KEY_EDU_MISSING, snapshot.eduCaptureMissing)
         return this
     }
 
@@ -205,7 +209,7 @@ internal object SemesterStore {
     }
 
     @Synchronized
-    fun replaceImport(ctx: Context, ics: String? = null, edu: String? = null) {
+    fun replaceImport(ctx: Context, ics: String? = null, edu: String? = null, eduMissing: Int = -1) {
         require((ics != null) xor (edu != null))
         val snapshot = live(ctx)
         var a = archive(ctx, snapshot)
@@ -217,7 +221,7 @@ internal object SemesterStore {
         }
         val now = System.currentTimeMillis()
         val next = if (ics != null) snapshot.copy(ics = ics, icsUpdated = now)
-            else snapshot.copy(edu = edu, eduUpdated = now)
+            else snapshot.copy(edu = edu, eduUpdated = now, eduCaptureMissing = eduMissing)
         save(ctx, a, next)
     }
 
@@ -229,6 +233,6 @@ internal object SemesterStore {
             val stamp = java.time.LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
             a = a.backupBeforeReplacement(snapshot, "清空前备份 $stamp", UUID.randomUUID().toString())
         }
-        save(ctx, a, snapshot.copy(edu = null, eduUpdated = 0L))
+        save(ctx, a, snapshot.copy(edu = null, eduUpdated = 0L, eduCaptureMissing = -1))
     }
 }

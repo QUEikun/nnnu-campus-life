@@ -12,7 +12,8 @@ data class EduCourse(
     val place: String,
     val day: Int,          // 1=周一 … 7=周日
     val section: String,   // 「第1-2节」
-    val weeks: List<Int>
+    val weeks: List<Int>,
+    val manual: Boolean = false
 ) {
     fun toOccurrences(semesterStart: LocalDate): List<Occurrence> {
         // 时间一律按学校作息表换算（第1节 08:30 起 … 第12节 21:30 止），不再按 8:00 每节 45 分钟瞎推。
@@ -51,11 +52,57 @@ data class EduCourse(
     }
 }
 
+/** One official result, including truthful count of unrecognized cells. */
+internal data class CourseCapture(val courses: List<EduCourse>, val missing: Int)
+
+/** Merge by actual weekly occurrence; newly read data wins over matching cached official data.
+ * Manual rows are kept independently so a future refresh or deletion never destroys them. */
+internal fun mergeCapturedCourses(existing: List<EduCourse>, incoming: List<EduCourse>, preserveCached: Boolean): List<EduCourse> {
+    val manual = existing.filter { it.manual }
+    val byWeek = linkedMapOf<List<Any>, EduCourse>()
+    val source = (if (preserveCached) existing.filterNot { it.manual } else emptyList()) + incoming.filterNot { it.manual }
+    source.forEach { course ->
+        course.weeks.distinct().forEach { week ->
+            val key = listOf(course.title.trim(), course.day, course.section, week)
+            byWeek[key] = course.copy(weeks = listOf(week), manual = false)
+        }
+    }
+    val grouped = byWeek.values.groupBy { it.copy(weeks = emptyList()) }
+        .map { (base, rows) -> base.copy(weeks = rows.flatMap { it.weeks }.distinct().sorted()) }
+    return (grouped + manual).distinct()
+}
+
 object EduStore {
     private const val KEY = "edu_json"
     private const val KEY_UPDATED = "edu_updated_at"
+    private const val KEY_MISSING = "edu_capture_missing"
 
-    fun save(ctx: Context, courses: List<EduCourse>) {
+    fun save(ctx: Context, courses: List<EduCourse>) = synchronized(SemesterStore) {
+        // Explicit file imports replace official rows, but never erase manually entered classes.
+        saveRows(ctx, mergeCapturedCourses(load(ctx), courses, false), -1)
+    }
+
+    internal fun saveCapture(ctx: Context, capture: CourseCapture): List<EduCourse> = synchronized(SemesterStore) {
+        require(capture.courses.isNotEmpty() && capture.missing >= 0)
+        val combined = mergeCapturedCourses(load(ctx), capture.courses, capture.missing > 0)
+        saveRows(ctx, combined, capture.missing)
+        combined
+    }
+
+    fun saveManual(ctx: Context, course: EduCourse, previous: EduCourse? = null) = synchronized(SemesterStore) {
+        require(course.manual && course.title.isNotBlank() && course.day in 1..7 && course.weeks.isNotEmpty())
+        val rows = load(ctx).filterNot { previous != null && it == previous && it.manual }
+        saveRows(ctx, (rows + course).distinct(), captureMissing(ctx))
+    }
+
+    fun removeManual(ctx: Context, course: EduCourse) = synchronized(SemesterStore) {
+        require(course.manual)
+        saveRows(ctx, load(ctx).filterNot { it == course && it.manual }, captureMissing(ctx))
+    }
+
+    fun captureMissing(ctx: Context): Int = IcsStore.prefs(ctx).getInt(KEY_MISSING, -1)
+
+    private fun saveRows(ctx: Context, courses: List<EduCourse>, missing: Int) {
         val arr = JSONArray()
         courses.forEach { c ->
             arr.put(
@@ -65,10 +112,11 @@ object EduStore {
                     put("d", c.day)
                     put("s", c.section)
                     put("w", JSONArray(c.weeks))
+                    if (c.manual) put("m", true)
                 }
             )
         }
-        SemesterStore.replaceImport(ctx, edu = arr.toString())
+        SemesterStore.replaceImport(ctx, edu = arr.toString(), eduMissing = missing)
     }
 
     /** 上次导入/抓取课表的时间（毫秒），从未导入为 0 */
@@ -89,7 +137,8 @@ object EduStore {
                     place = o.optString("p"),
                     day = o.optInt("d", 1),
                     section = o.optString("s"),
-                    weeks = weeks
+                    weeks = weeks,
+                    manual = o.optBoolean("m", false)
                 )
             }
         }.getOrDefault(emptyList())
@@ -104,8 +153,8 @@ object EduStore {
      * 映射到真实大节后会互相重叠（6-7 节会被算两遍），这里按 课名+地点+日期+大节+周次 去重。
      */
     fun occurrences(ctx: Context, semesterStart: LocalDate): List<Occurrence> =
-        load(ctx).flatMap { it.toOccurrences(semesterStart) }
-            .distinctBy { listOf(it.title, it.location, it.date, it.sectionLabel, it.week) }
+        load(ctx).sortedByDescending { it.manual }.flatMap { it.toOccurrences(semesterStart) }
+            .distinctBy { listOf(it.title.trim(), it.date, it.sectionLabel, it.week) }
 
     /** 解析抓取结果：[{t,p,d,s,w:[1,2,3]}] */
     fun parseExtracted(json: String): List<EduCourse> {
