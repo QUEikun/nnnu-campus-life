@@ -24,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -110,7 +112,6 @@ internal fun EduPortalScreen(
     var view by remember { mutableStateOf<WebView?>(null) }
     var status by remember { mutableStateOf("正在打开学校官方教务网页…") }
     var loading by remember { mutableStateOf(true) }
-    var canBack by remember { mutableStateOf(false) }
     var traditionalAllowed by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
@@ -123,6 +124,9 @@ internal fun EduPortalScreen(
     var reachedIdentity by remember { mutableStateOf(false) }
     var reachedCallback by remember { mutableStateOf(false) }
     var returnedToLogin by remember { mutableStateOf(false) }
+    var fallbackAvailable by remember { mutableStateOf(false) }
+    var fallbackOpen by remember { mutableStateOf(false) }
+    var queryFallbackUsed by remember { mutableStateOf(false) }
 
     val itemName = if (kind == EduReadKind.COURSES) "课表" else "考试安排"
     fun startUrl() = if (mode == EduLoginMode.PAGE && traditionalAllowed)
@@ -153,14 +157,29 @@ internal fun EduPortalScreen(
         reachedIdentity = false
         reachedCallback = false
         returnedToLogin = false
+        fallbackAvailable = false
+        fallbackOpen = false
+        queryFallbackUsed = false
         status = "正在打开学校官方网页…"
         web.stopLoading()
         web.loadUrl(startUrl())
     }
 
-    fun grab(web: WebView) {
-        if (successful || reading || mainError || !isEduOrigin(web.url, accepted)) {
-            if (!isEduOrigin(web.url, accepted)) status = "请先通过学校网页完成登录，再返回教务页面"
+    fun openOfficialQuery(): Boolean {
+        val web = view ?: return false
+        val origin = eduOrigin(web.url, accepted) ?: return false
+        queryFallbackUsed = true
+        mainError = false
+        fallbackOpen = false
+        web.loadUrl(origin + eduQueryPath(kind))
+        return true
+    }
+
+    fun grab(web: WebView, manual: Boolean = false) {
+        if (successful || reading) return
+        if (mainError || !isEduOrigin(web.url, accepted)) {
+            if (manual) fallbackAvailable = true
+            if (!isEduOrigin(web.url, accepted)) status = "请先通过学校网页完成登录，再点击抓取"
             return
         }
         val requestGeneration = generation
@@ -173,13 +192,25 @@ internal fun EduPortalScreen(
                 val verifiedOrigin = eduOrigin(web.url, accepted)
                 finish(payload)
                 successful = true
+                fallbackOpen = false
+                fallbackAvailable = false
                 markEduSessionVerified(ctx, verifiedOrigin)
                 status = "已读取并保存$itemName"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (view === web && requestGeneration == generation) {
-                    status = e.message ?: "读取失败，原有数据已保留"
+                    val message = e.message ?: "读取失败，原有数据已保留"
+                    val currentPath = runCatching { java.net.URI(web.url.orEmpty()).path }.getOrNull()
+                    val canRetryQuery = manual && !queryFallbackUsed && currentPath != eduQueryPath(kind) &&
+                        (message.contains("未识别到查询表格") || message.contains("查询接口无响应") ||
+                            message.contains("查询超时"))
+                    if (canRetryQuery && openOfficialQuery()) {
+                        status = "首选读取未成功，正在尝试官方查询页…"
+                    } else {
+                        fallbackAvailable = true
+                        status = message
+                    }
                 }
             } finally {
                 if (view === web && requestGeneration == generation) reading = false
@@ -261,53 +292,71 @@ internal fun EduPortalScreen(
         dismissButton = { TextButton(onClick = { confirmTraditional = false }) { Text("返回统一认证") } }
     )
 
-    BackHandler { if (canBack && view?.canGoBack() == true) view?.goBack() else onDismiss() }
+    BackHandler {
+        if (fallbackOpen) fallbackOpen = false
+        else if (accountOpen) { accountOpen = false; pass = "" }
+        else onDismiss()
+    }
 
     Surface(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Card(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(
-                            EduLoginMode.SCHOOL_SSO to "统一认证/扫码",
-                            EduLoginMode.ASSISTED to "账号辅助",
-                            EduLoginMode.PAGE to "传统网页登录"
-                        ).forEach { (choice, label) ->
-                            val choose: () -> Unit = {
-                                if (choice == EduLoginMode.PAGE && !traditionalAllowed) {
-                                    confirmTraditional = true
-                                } else if (choice != mode) {
-                                    val previous = mode
-                                    mode = choice
-                                    accountOpen = choice == EduLoginMode.ASSISTED
-                                    if (accountOpen) {
-                                        user = decodeEduAccount(prefs.getString(KEY_USER, "") ?: "")
-                                        pass = decodePass(prefs.getString(KEY_PASS, "") ?: "")
-                                    } else pass = ""
-                                    if (previous == EduLoginMode.PAGE || choice == EduLoginMode.PAGE ||
-                                        (choice == EduLoginMode.ASSISTED && !view?.url.orEmpty().startsWith("https://"))) reload()
-                                } else if (choice == EduLoginMode.ASSISTED) accountOpen = !accountOpen
-                            }
-                            if (mode == choice) {
-                                CampusButton(choose, modifier = Modifier.weight(1f)) { Text(label, fontSize = 11.sp) }
-                            } else {
-                                CampusOutlinedButton(choose, modifier = Modifier.weight(1f)) { Text(label, fontSize = 11.sp) }
-                            }
-                        }
-                    }
                     Text(status, fontSize = 12.sp, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("默认兼容 · HTTPS 密码认证优先，旧教务 HTTP 会话与数据可能不加密。",
-                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (mode != EduLoginMode.PAGE) {
-                        Text(if (returnedToLogin) "认证返回登录页，请检查学校网页提示，或切换认证入口。"
-                            else "由教务入口建立会话，使用学校 HTTPS 认证网页。",
-                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = {
-                            alternateEntry = !alternateEntry
-                            reload()
-                        }) { Text(if (alternateEntry) "切换至校级认证入口" else "切换至教务系统认证入口",
-                            fontSize = 11.sp) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CampusButton(onClick = { view?.let { grab(it, manual = true) } },
+                            enabled = !loading && !reading && !successful,
+                            modifier = Modifier.weight(1f)) {
+                            Text(if (reading) "正在抓取…" else if (successful) "抓取完成" else "抓取$itemName", fontSize = 14.sp)
+                        }
+                        if ((fallbackAvailable || mainError || returnedToLogin) && !successful) {
+                            androidx.compose.foundation.layout.Box {
+                                TextButton(onClick = { fallbackOpen = true }) { Text("备用方式", fontSize = 12.sp) }
+                                DropdownMenu(expanded = fallbackOpen, onDismissRequest = { fallbackOpen = false }) {
+                                    if (isEduOrigin(view?.url, accepted)) {
+                                        DropdownMenuItem(text = { Text("打开官方" + itemName + "查询页") },
+                                            onClick = { openOfficialQuery() })
+                                    }
+                                    DropdownMenuItem(text = { Text(if (alternateEntry) "切换至校级认证入口" else "切换至教务系统认证入口") },
+                                        onClick = {
+                                            mode = EduLoginMode.SCHOOL_SSO
+                                            accountOpen = false
+                                            pass = ""
+                                            alternateEntry = !alternateEntry
+                                            reload()
+                                        })
+                                    DropdownMenuItem(text = { Text("账号辅助") }, onClick = {
+                                        fallbackOpen = false
+                                        val previous = mode
+                                        mode = EduLoginMode.ASSISTED
+                                        user = decodeEduAccount(prefs.getString(KEY_USER, "") ?: "")
+                                        pass = decodePass(prefs.getString(KEY_PASS, "") ?: "")
+                                        accountOpen = true
+                                        if (previous == EduLoginMode.PAGE || !view?.url.orEmpty().startsWith("https://")) reload()
+                                    })
+                                    DropdownMenuItem(text = { Text("传统网页登录") }, onClick = {
+                                        fallbackOpen = false
+                                        if (!traditionalAllowed) confirmTraditional = true
+                                        else {
+                                            mode = EduLoginMode.PAGE
+                                            accountOpen = false
+                                            pass = ""
+                                            reload()
+                                        }
+                                    })
+                                    DropdownMenuItem(text = { Text("重试网页") }, onClick = { reload() })
+                                    DropdownMenuItem(text = { Text("使用系统浏览器") }, onClick = {
+                                        fallbackOpen = false
+                                        openOfficialBrowser()
+                                    })
+                                    DropdownMenuItem(text = { Text("关闭") }, onClick = {
+                                        fallbackOpen = false
+                                        onDismiss()
+                                    })
+                                }
+                            }
+                        }
                     }
                     if (mode == EduLoginMode.ASSISTED && accountOpen) {
                         Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
@@ -328,24 +377,7 @@ internal fun EduPortalScreen(
                             }
                         }
                     }
-                    if (isEduOrigin(view?.url, accepted) && !loading) {
-                        TextButton(onClick = {
-                            view?.let { web ->
-                                eduOrigin(web.url, accepted)?.let { origin ->
-                                    web.loadUrl(origin + eduQueryPath(kind))
-                                }
-                            }
-                        }) { Text("打开官方" + itemName + "查询页", fontSize = 11.sp) }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CampusOutlinedButton(onClick = { reload() }, modifier = Modifier.weight(1f)) {
-                            Text("重试网页", fontSize = 12.sp)
-                        }
-                        CampusButton(onClick = { view?.let { grab(it) } }, enabled = !loading && !reading && !mainError,
-                            modifier = Modifier.weight(1f)) { Text("读取$itemName", fontSize = 12.sp) }
-                        TextButton(onClick = { openOfficialBrowser() }) { Text("浏览器", fontSize = 12.sp) }
-                        TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
-                    }
+
                 }
             }
 
@@ -397,7 +429,8 @@ internal fun EduPortalScreen(
                                 loadWatch = scope.launch {
                                     delay(15_000)
                                     if (view === v && generation == g && loading) {
-                                        status = "学校网页响应较慢，请检查网络或尝试传统网页登录；原数据已保留"
+                                        fallbackAvailable = true
+                                        status = "学校网页响应较慢，可尝试备用方式；原数据已保留"
                                     }
                                 }
                             }
@@ -430,7 +463,6 @@ internal fun EduPortalScreen(
                                     reachedIdentity = true
                                 }
                                 loading = false
-                                canBack = v.canGoBack()
                                 loadWatch?.cancel()
                                 if (mainError || !isEduBrowserUrl(url, accepted)) return
                                 val g = generation
@@ -455,7 +487,8 @@ internal fun EduPortalScreen(
                                             status = "学校认证入口暂未对接，请选择传统网页登录，原数据已保留"
                                         }
                                         state == "blank" || state == null -> {
-                                            status = "网页目前没有可见内容，可重试或用浏览器打开官方入口"
+                                            fallbackAvailable = true
+                                            status = "网页目前没有可见内容，可尝试备用方式"
                                         }
                                         returnedToLogin && isEduIdentityLogin(current) -> {
                                             invalidateEduVerification(ctx)
