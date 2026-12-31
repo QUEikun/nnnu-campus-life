@@ -4,7 +4,6 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
-import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -101,8 +99,7 @@ internal fun EduPortalScreen(
     val scope = rememberCoroutineScope()
     val finish by rememberUpdatedState(onImported)
     var mode by remember { mutableStateOf(EduLoginMode.PAGE) }
-    var compatHttp by remember { mutableStateOf(prefs.getBoolean(EDU_COMPAT_HTTP_KEY, false)) }
-    var confirmCompat by remember { mutableStateOf(false) }
+    var fallbackUsed by remember { mutableStateOf(false) }
     var user by remember { mutableStateOf(prefs.getString(KEY_USER, "") ?: "") }
     var pass by remember { mutableStateOf("") }
     var accountOpen by remember { mutableStateOf(false) }
@@ -119,7 +116,27 @@ internal fun EduPortalScreen(
     var mainError by remember { mutableStateOf(false) }
 
     val itemName = if (kind == EduReadKind.COURSES) "课表" else "考试安排"
-    fun startUrl() = eduEntryUrl(compatHttp, mode == EduLoginMode.SCHOOL_SSO)
+    fun entryCandidates() = eduEntryCandidates(mode == EduLoginMode.SCHOOL_SSO)
+    fun startUrl() = entryCandidates()[if (fallbackUsed) 1 else 0]
+
+    fun trySecureFallback(web: WebView, failedUrl: String?): Boolean {
+        if (!canTryEduFallback(failedUrl, entryCandidates().first(), fallbackUsed)) return false
+        fallbackUsed = true
+        accountOpen = false
+        pass = ""
+        generation++
+        readJob?.cancel()
+        pageJob?.cancel()
+        loadWatch?.cancel()
+        reading = false
+        mainError = true // Ignore late callbacks for the failed request.
+        loading = true
+        status = "教务 HTTPS 入口暂不可用，正在尝试学校另一官方安全入口…"
+        val alternative = entryCandidates()[1]
+        web.stopLoading()
+        web.post { if (view === web && fallbackUsed) web.loadUrl(alternative) }
+        return true
+    }
 
     fun reload() {
         val web = view ?: return
@@ -129,6 +146,7 @@ internal fun EduPortalScreen(
         reading = false
         loading = true
         successful = false
+        fallbackUsed = false
         mainError = false
         status = "正在打开学校官方网页…"
         web.stopLoading()
@@ -136,8 +154,8 @@ internal fun EduPortalScreen(
     }
 
     fun grab(web: WebView) {
-        if (successful || reading || !isEduOrigin(web.url, compatHttp)) {
-            if (!isEduOrigin(web.url, compatHttp)) status = "请先通过学校网页完成登录，再返回教务页面"
+        if (successful || reading || mainError || !isEduOrigin(web.url)) {
+            if (!isEduOrigin(web.url)) status = "请先通过学校网页完成登录，再返回教务页面"
             return
         }
         val requestGeneration = generation
@@ -145,11 +163,11 @@ internal fun EduPortalScreen(
         status = "正在读取已登录的$itemName …"
         readJob = scope.launch {
             try {
-                val payload = readAuthorizedEduPage(web, kind, compatHttp)
+                val payload = readAuthorizedEduPage(web, kind)
                 if (view !== web || requestGeneration != generation) return@launch
                 finish(payload)
                 successful = true
-                CookieManager.getInstance().flush()
+                markEduSessionVerified(ctx)
                 status = "已读取并保存$itemName"
             } catch (e: CancellationException) {
                 throw e
@@ -164,10 +182,6 @@ internal fun EduPortalScreen(
     }
 
     fun fillSavedAccount() {
-        if (compatHttp) {
-            status = "HTTP 连接未加密，不允许辅助填入保存的密码；请切回 HTTPS 或自行确认学校网页。"
-            return
-        }
         val web = view ?: return
         if (user.isBlank() || pass.isBlank()) {
             status = "请先填写学号与密码（仅保存在本机）"
@@ -214,25 +228,17 @@ internal fun EduPortalScreen(
     fun openOfficialBrowser() {
         runCatching {
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(startUrl())))
-            status = "已打开官方浏览器入口；浏览器与 App 会话独立，不能自动读取浏览器中的登录数据"
+            status = "已打开官方浏览器入口；浏览器会话独立；请确认地址仍为学校 HTTPS，App 无法读取外部浏览器登录数据"
         }.onFailure { status = "未找到浏览器，请在官方网页中重试" }
     }
 
-    if (confirmCompat) AlertDialog(
-        onDismissRequest = { confirmCompat = false },
-        title = { Text("启用校园网兼容入口？") },
-        text = { Text("学校 HTTPS 入口可能暂时不可用。HTTP 连接未加密，登录凭据、会话和教务数据可能被网络截获。建议优先使用官网 HTTPS 或学校官方 VPN；仅在你信任的校园网络中自行决定是否继续。App 不会在 HTTP 模式自动填入或提交密码。本设置会记在本机，也可随时切回 HTTPS。") },
-        confirmButton = { TextButton(onClick = {
-            confirmCompat = false
-            compatHttp = true
-            accountOpen = false
-            pass = ""
-            if (mode == EduLoginMode.ASSISTED) mode = EduLoginMode.PAGE
-            prefs.edit().putBoolean(EDU_COMPAT_HTTP_KEY, true).apply()
-            reload()
-        }) { Text("我了解风险，继续 HTTP") } },
-        dismissButton = { TextButton(onClick = { confirmCompat = false }) { Text("保持 HTTPS") } }
-    )
+    fun openOfficialVpn() {
+        runCatching {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EDU_OFFICIAL_VPN_URL)))
+            status = "已打开学校官网公布的 VPN；如已连接，可返回重试 HTTPS 教务。VPN 是否支持学生访问需以学校实际服务为准。"
+        }.onFailure { status = "无法打开学校官方 VPN，可通过学校官网的快速链接访问" }
+    }
+
     BackHandler { if (canBack && view?.canGoBack() == true) view?.goBack() else onDismiss() }
 
     Surface(modifier.fillMaxSize()) {
@@ -246,11 +252,7 @@ internal fun EduPortalScreen(
                             EduLoginMode.SCHOOL_SSO to "统一认证入口"
                         ).forEach { (choice, label) ->
                             val choose: () -> Unit = {
-                                if (choice == EduLoginMode.ASSISTED && compatHttp) {
-                                    accountOpen = false
-                                    pass = ""
-                                    status = "HTTP 兼容模式不允许辅助填入密码，请切回 HTTPS 或手动登录。"
-                                } else if (choice != mode) {
+                                if (choice != mode) {
                                     val previous = mode
                                     mode = choice
                                     accountOpen = choice == EduLoginMode.ASSISTED
@@ -258,7 +260,7 @@ internal fun EduPortalScreen(
                                         user = prefs.getString(KEY_USER, "") ?: ""
                                         pass = decodePass(prefs.getString(KEY_PASS, "") ?: "")
                                     } else pass = ""
-                                    if (choice == EduLoginMode.SCHOOL_SSO || previous == EduLoginMode.SCHOOL_SSO) reload()
+                                    if (choice == EduLoginMode.SCHOOL_SSO || previous == EduLoginMode.SCHOOL_SSO || fallbackUsed) reload()
                                 } else if (choice == EduLoginMode.ASSISTED) accountOpen = !accountOpen
                             }
                             if (mode == choice) {
@@ -271,28 +273,16 @@ internal fun EduPortalScreen(
                     Text(status, fontSize = 12.sp, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (compatHttp) "HTTP 兼容 · 未加密，请勿在不可信网络登录"
-                            else "HTTPS 安全入口 · 连接失败时可选择校园网兼容",
-                            fontSize = 11.sp,
-                            color = if (compatHttp) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = {
-                            if (compatHttp) {
-                                compatHttp = false
-                                accountOpen = false
-                                pass = ""
-                                prefs.edit().remove(EDU_COMPAT_HTTP_KEY).apply()
-                                reload()
-                            } else confirmCompat = true
-                        }) { Text(if (compatHttp) "切回 HTTPS" else "HTTP 兼容", fontSize = 11.sp) }
+                        Text("HTTPS 安全模式 · 不传输明文凭据；无连接时保留离线课表。",
+                            modifier = Modifier.weight(1f), fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { openOfficialVpn() }) { Text("官方 VPN", fontSize = 11.sp) }
                     }
                     if (mode == EduLoginMode.SCHOOL_SSO) {
                         Text("学校官网公布此入口为企业微信扫码登录；若网页提供统一身份认证，请按其实际提示操作。",
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (mode == EduLoginMode.ASSISTED && accountOpen && !compatHttp) {
+                    if (mode == EduLoginMode.ASSISTED && accountOpen) {
                         Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -315,7 +305,7 @@ internal fun EduPortalScreen(
                         CampusOutlinedButton(onClick = { reload() }, modifier = Modifier.weight(1f)) {
                             Text("重试网页", fontSize = 12.sp)
                         }
-                        CampusButton(onClick = { view?.let { grab(it) } }, enabled = !loading && !reading,
+                        CampusButton(onClick = { view?.let { grab(it) } }, enabled = !loading && !reading && !mainError,
                             modifier = Modifier.weight(1f)) { Text("读取$itemName", fontSize = 12.sp) }
                         TextButton(onClick = { openOfficialBrowser() }) { Text("浏览器", fontSize = 12.sp) }
                         TextButton(onClick = onDismiss) { Text("关闭", fontSize = 12.sp) }
@@ -331,16 +321,18 @@ internal fun EduPortalScreen(
                         setBackgroundColor(android.graphics.Color.WHITE)
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? =
+                                blockInsecureEduResource(r.url.toString())
                             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                                 if (!r.isForMainFrame) return false
-                                if (isEduBrowserUrl(r.url.toString(), compatHttp)) return false
+                                if (isEduBrowserUrl(r.url.toString())) return false
                                 mainError = true
                                 loading = false
-                                status = "网页尝试打开 App 不支持的入口，请用学校官方浏览器继续；不会向该地址填表"
+                                status = "已阻止不安全或非官方的网页跳转；请使用学校 HTTPS 或官方 VPN，原数据已保留"
                                 return true
                             }
                             override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
-                                if (!url.isNullOrBlank() && url != "about:blank" && !isEduBrowserUrl(url, compatHttp)) {
+                                if (!url.isNullOrBlank() && url != "about:blank" && !isEduBrowserUrl(url)) {
                                     generation++
                                     readJob?.cancel()
                                     pageJob?.cancel()
@@ -364,35 +356,41 @@ internal fun EduPortalScreen(
                                 loadWatch = scope.launch {
                                     delay(15_000)
                                     if (view === v && generation == g && loading) {
-                                        status = "网页响应较慢，请检查校园网；可重试网页或使用浏览器"
+                                        if (!trySecureFallback(v, url)) status = "安全网页响应较慢，请检查校园网或官方 VPN；原数据已保留"
                                     }
                                 }
                             }
                             override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
                                 if (r.isForMainFrame) {
+                                    if (fallbackUsed && r.url.toString().trimEnd('/') == entryCandidates().first().trimEnd('/')) return
                                     mainError = true
                                     loading = false
-                                    status = "学校网页无法连接（${e.errorCode}），请检查校园网或选择兼容入口重试"
+                                    if (!trySecureFallback(v, r.url.toString()))
+                                        status = "学校 HTTPS 网页无法连接（${e.errorCode}）；请检查校园网或官方 VPN，原数据已保留"
                                 }
                             }
                             override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: WebResourceResponse) {
                                 if (r.isForMainFrame) {
+                                    if (fallbackUsed && r.url.toString().trimEnd('/') == entryCandidates().first().trimEnd('/')) return
                                     mainError = true
                                     loading = false
-                                    status = "学校服务器返回 ${e.statusCode}，可稍后重试、使用浏览器或选择兼容入口"
+                                    if (!trySecureFallback(v, r.url.toString()))
+                                        status = "安全入口返回 ${e.statusCode}；可稍后重试或通过学校官方 VPN 访问"
                                 }
                             }
                             override fun onReceivedSslError(v: WebView, handler: SslErrorHandler, error: SslError) {
                                 handler.cancel()
                                 mainError = true
                                 loading = false
+                                invalidateEduVerification(ctx)
                                 status = "学校网页 HTTPS 证书验证失败，已停止连接；不会绕过证书验证"
                             }
                             override fun onPageFinished(v: WebView, url: String?) {
+                                if (url != v.url || (fallbackUsed && mainError && url != entryCandidates()[1])) return
                                 loading = false
                                 canBack = v.canGoBack()
                                 loadWatch?.cancel()
-                                if (mainError || !isEduBrowserUrl(url, compatHttp)) return
+                                if (mainError || !isEduBrowserUrl(url)) return
                                 val g = generation
                                 pageJob = scope.launch {
                                     // SSO writes its login form asynchronously after onPageFinished.
@@ -409,16 +407,23 @@ internal fun EduPortalScreen(
                                     if (view !== v || g != generation || mainError) return@launch
                                     val current = v.url ?: url
                                     when {
+                                        state == "service_unavailable" -> {
+                                            mainError = true
+                                            invalidateEduVerification(ctx)
+                                            status = "学校认证提示应用未对接安全服务；请通过官方 VPN 后重试，原数据已保留"
+                                        }
                                         state == "blank" || state == null -> {
                                             status = "网页目前没有可见内容，可重试或用浏览器打开官方入口"
                                         }
-                                        !isEduOrigin(current, compatHttp) || current.orEmpty().contains("/sso.jsp") -> {
+                                        !isEduOrigin(current) || current.orEmpty().contains("/sso.jsp") -> {
                                             status = if (current.orEmpty().startsWith("https://sso.nnnu.edu.cn/"))
-                                                "已进入学校 HTTPS 统一认证，请手动完成；返回教务后读取$itemName"
+                                                if (state == "login") "已进入学校 HTTPS 统一认证，请手动完成；仅在安全返回教务后读取$itemName"
+                                                else "学校认证网页已加载，请按官网实际提示操作；未确认登录成功"
                                             else "请完成学校网页所要求的认证，返回教务系统后读取$itemName"
                                         }
                                         state == "login" -> {
-                                            status = if (compatHttp) "HTTP 未加密，请自行确认是否在可信网络手动登录；App 不会填入密码。" else "请在官方网页完成登录及验证码；账号辅助只填表，不自动提交"
+                                            invalidateEduVerification(ctx)
+                                            status = "请在学校 HTTPS 网页完成登录及验证码；账号辅助只填表，不自动提交"
                                         }
                                         state == "page" && !successful -> {
                                             status = "学校网页已加载，正在检查是否已登录"

@@ -68,7 +68,7 @@ object SecretBox {
             val iv = cipher.iv
             val ct = cipher.doFinal(raw.toByteArray(Charsets.UTF_8))
             PREFIX + Base64.encodeToString(iv + ct, Base64.NO_WRAP)
-        }.getOrElse { legacyEncode(raw) }
+        }.getOrDefault("")
     }
 
     fun decrypt(stored: String): String {
@@ -95,7 +95,9 @@ object SecretBox {
             if (v.isEmpty() || v.startsWith(PREFIX)) continue
             val plain = legacyDecode(v)
             if (plain.isEmpty()) continue
-            editor.putString(k, encrypt(plain))
+            val secured = encrypt(plain)
+            // If the Keystore is unavailable, require re-entry rather than retaining a weak secret.
+            if (secured.startsWith(PREFIX)) editor.putString(k, secured) else editor.remove(k)
             changed = true
         }
         if (changed) editor.apply()

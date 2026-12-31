@@ -32,51 +32,72 @@ import kotlin.coroutines.resume
  */
 internal const val EDU_OFFICIAL_URL = "https://jw.nnnu.edu.cn/jsxsd/"
 internal const val EDU_OFFICIAL_SSO_URL = "https://jw.nnnu.edu.cn/sso.jsp"
-internal const val EDU_COMPAT_HTTP_URL = "http://jw.nnnu.edu.cn/jsxsd/"
-internal const val EDU_COMPAT_HTTP_SSO_URL = "http://jw.nnnu.edu.cn/sso.jsp"
-internal const val EDU_COMPAT_HTTP_KEY = "edu_allow_legacy_http"
+// Other official entry and VPN published at https://www.nnnu.edu.cn/qt/kslj.htm.
+internal const val EDU_OFFICIAL_SELECTION_URL = "https://jw.nnnu.edu.cn/jsxsd/sso.jsp"
+internal const val EDU_OFFICIAL_VPN_URL = "https://atrust.nnnu.edu.cn:1443/"
+private const val EDU_OLD_HTTP_KEY = "edu_allow_legacy_http"
+private const val EDU_POLICY_MIGRATED = "edu_https_policy_v1"
+private const val EDU_VERIFIED_SESSION = "edu_verified_https_session"
 internal enum class EduReadKind { COURSES, EXAMS }
 
-/** Only the exact official education host may be used for extraction.
- * HTTP is never an automatic fallback; a user must opt in with an explicit warning.
- * Saved-account assistance always calls this with the default HTTPS-only policy.
- */
-internal fun eduOrigin(url: String?, allowLegacyHttp: Boolean = false): String? = runCatching {
+internal fun eduOrigin(url: String?): String? = runCatching {
     val u = URI(url.orEmpty())
     if (u.isOpaque || u.userInfo != null || !u.host.equals("jw.nnnu.edu.cn", true)) return null
-    when {
-        u.scheme.equals("https", true) && u.port in listOf(-1, 443) -> "https://jw.nnnu.edu.cn"
-        allowLegacyHttp && u.scheme.equals("http", true) && u.port in listOf(-1, 80) -> "http://jw.nnnu.edu.cn"
-        else -> null
-    }
+    if (u.scheme.equals("https", true) && u.port in listOf(-1, 443)) "https://jw.nnnu.edu.cn"
+    else null
 }.getOrNull()
 
-internal fun isEduOrigin(url: String?, allowLegacyHttp: Boolean = false): Boolean =
-    eduOrigin(url, allowLegacyHttp) != null
+internal fun isEduOrigin(url: String?): Boolean = eduOrigin(url) != null
 
-internal fun isEduBrowserUrl(url: String?, allowLegacyHttp: Boolean = false): Boolean = runCatching {
+internal fun isEduBrowserUrl(url: String?): Boolean = runCatching {
     val u = URI(url.orEmpty())
     val host = u.host?.lowercase().orEmpty()
-    if (u.isOpaque || u.userInfo != null) return false
-    if (u.scheme.equals("http", true)) return allowLegacyHttp && eduOrigin(url, true) != null
-    u.scheme.equals("https", true) && u.port in listOf(-1, 443) &&
-        (host == "nnnu.edu.cn" || host.endsWith(".nnnu.edu.cn") ||
+    !u.isOpaque && u.userInfo == null &&
+        u.scheme.equals("https", true) && u.port in listOf(-1, 443) &&
+        (host == "jw.nnnu.edu.cn" || host == "sso.nnnu.edu.cn" ||
             host == "open.work.weixin.qq.com" || host == "work.weixin.qq.com")
 }.getOrDefault(false)
 
-internal fun eduEntryUrl(compatHttp: Boolean, sso: Boolean = false): String =
-    if (compatHttp) {
-        if (sso) EDU_COMPAT_HTTP_SSO_URL else EDU_COMPAT_HTTP_URL
-    } else {
-        if (sso) EDU_OFFICIAL_SSO_URL else EDU_OFFICIAL_URL
-    }
+internal fun eduEntryCandidates(sso: Boolean): List<String> =
+    if (sso) listOf(EDU_OFFICIAL_SSO_URL, EDU_OFFICIAL_SELECTION_URL)
+    else listOf(EDU_OFFICIAL_URL, EDU_OFFICIAL_SSO_URL)
+
+/** Only a failed initial entry may fall back; never restart a login that has already redirected. */
+internal fun canTryEduFallback(failedUrl: String?, initial: String, fallbackUsed: Boolean): Boolean =
+    !fallbackUsed && failedUrl?.trimEnd('/') == initial.trimEnd('/')
+
+/** A previously exposed legacy session must never be reused for silent synchronization. */
+fun initEduSecurityPolicy(ctx: Context) {
+    val prefs = IcsStore.prefs(ctx)
+    if (prefs.getBoolean(EDU_POLICY_MIGRATED, false)) return
+    clearEduSessionCookies(ctx)
+    prefs.edit().remove(EDU_OLD_HTTP_KEY).putBoolean(EDU_POLICY_MIGRATED, true).apply()
+}
+
+internal fun markEduSessionVerified(ctx: Context) {
+    CookieManager.getInstance().flush()
+    IcsStore.prefs(ctx).edit().putBoolean(EDU_VERIFIED_SESSION, true).apply()
+}
+
+internal fun invalidateEduVerification(ctx: Context) {
+    IcsStore.prefs(ctx).edit().remove(EDU_VERIFIED_SESSION).apply()
+}
+
+/** Explicitly reject unencrypted resources, including iframe and script requests. */
+internal fun blockInsecureEduResource(url: String?): WebResourceResponse? {
+    val scheme = runCatching { URI(url.orEmpty()).scheme?.lowercase() }.getOrNull()
+    if (scheme == "https" || scheme == "data" || scheme == "blob" || scheme == "about") return null
+    return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(),
+        java.io.ByteArrayInputStream(ByteArray(0)))
+}
 /**
  * Expire only cookies seen on the official education-host paths. Shared identity-provider
  * cookies (including parent-domain cookies used by other university services) are not touched.
  * CookieManager cannot enumerate exact domain/path attributes, so this is deliberately
  * conservative; a shared SSO login may require logout from the school's official webpage.
  */
-fun clearEduSessionCookies() {
+fun clearEduSessionCookies(ctx: Context) {
+    invalidateEduVerification(ctx)
     val manager = CookieManager.getInstance()
     val paths = listOf("/", "/jsxsd", "/jsxsd/", "/jsxsd/framework", "/jsxsd/framework/", "/sso.jsp")
     listOf("https://jw.nnnu.edu.cn", "http://jw.nnnu.edu.cn").forEach { origin ->
@@ -134,7 +155,9 @@ internal suspend fun WebView.evaluateEdu(script: String): String? =
 
 internal const val EDU_PAGE_STATE = """
 (function(){
-  if(location.protocol !== 'https:' && location.origin !== 'http://jw.nnnu.edu.cn') return 'blocked';
+  if(location.protocol !== 'https:') return 'blocked';
+  var bodyText=(document.body&&document.body.innerText||'').trim();
+  if(/应用未对接认证服务|尚未接入统一身份认证|Unauthorized Service/i.test(bodyText))return 'service_unavailable';
   var pwd=document.querySelector('input[type=password]');
   if(pwd || document.querySelector('#userAccount,#loginForm,#RANDOMCODE')) return 'login';
   if(!document.body) return 'blank';
@@ -147,9 +170,9 @@ internal const val EDU_PAGE_STATE = """
  * Results are polled from a page-scoped closure instead of exposing a native JavaScript bridge.
  * Raw HTML, error dumps and cookies are not returned to native code.
  */
-internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, allowLegacyHttp: Boolean = false): JSONObject {
-    val expectedOrigin = eduOrigin(view.url, allowLegacyHttp) ?: error("请在官方教务网页登录后重试")
-    if (view.evaluateEdu(EDU_PAGE_STATE) in listOf("login", "blocked", "blank")) error("教务登录已失效或页面尚未就绪，请重新登录")
+internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind): JSONObject {
+    val expectedOrigin = eduOrigin(view.url) ?: error("请在官方教务网页登录后重试")
+    if (view.evaluateEdu(EDU_PAGE_STATE) != "page") error("教务登录已失效或页面尚未就绪，请重新登录")
     val quotedOrigin = JSONObject.quote(expectedOrigin)
     val name = "__campusRead_" + java.util.UUID.randomUUID().toString().replace("-", "")
     val parser = if (kind == EduReadKind.COURSES) WebScripts.GRAB_JS else WebScripts.GRAB_EXAM_JS
@@ -176,7 +199,7 @@ internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, all
             var result: JSONObject? = null
             while (result == null) {
                 delay(350)
-                check(eduOrigin(view.url, allowLegacyHttp) == expectedOrigin) { "教务登录已失效，请重新登录" }
+                check(eduOrigin(view.url) == expectedOrigin) { "教务登录已失效，请重新登录" }
                 result = view.evaluateEdu("window[$key]")?.let { runCatching { JSONObject(it) }.getOrNull() }
             }
             result
@@ -188,7 +211,7 @@ internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, all
             else -> error("未读到可确认的教务数据，原数据已保留；可进入官方网页查看后重试")
         }
     } finally {
-        if (eduOrigin(view.url, allowLegacyHttp) == expectedOrigin) runCatching { view.evaluateJavascript("delete window[$key]", null) }
+        if (eduOrigin(view.url) == expectedOrigin) runCatching { view.evaluateJavascript("delete window[$key]", null) }
     }
 }
 
@@ -241,10 +264,10 @@ private val backgroundReadLock = Mutex()
 /** Detached WebView using ONLY the browser's existing session; no credential reads/submits. */
 private suspend fun readEduInBackground(ctx: Context, kind: EduReadKind): JSONObject =
     withContext(Dispatchers.Main) {
-        val compatHttp = IcsStore.prefs(ctx).getBoolean(EDU_COMPAT_HTTP_KEY, false)
-        val endpoint = eduEntryUrl(compatHttp)
-        val expectedOrigin = eduOrigin(endpoint, compatHttp)
-        if (CookieManager.getInstance().getCookie(endpoint).isNullOrBlank()) {
+        val endpoint = EDU_OFFICIAL_URL
+        val expectedOrigin = eduOrigin(endpoint)
+        if (!IcsStore.prefs(ctx).getBoolean(EDU_VERIFIED_SESSION, false) ||
+            CookieManager.getInstance().getCookie(endpoint).isNullOrBlank()) {
             error("尚未登录教务，请先在教务登录页完成官方认证")
         }
         val result = CompletableDeferred<Unit>()
@@ -257,16 +280,26 @@ private suspend fun readEduInBackground(ctx: Context, kind: EduReadKind): JSONOb
             )
             view.layout(0, 0, 720, 1280)
             view.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? =
+                    blockInsecureEduResource(r.url.toString())
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                     if (!r.isForMainFrame) return false
-                    if (eduOrigin(r.url.toString(), compatHttp) != expectedOrigin) {
+                    if (eduOrigin(r.url.toString()) != expectedOrigin) {
+                        invalidateEduVerification(ctx)
                         result.completeExceptionally(IllegalStateException("教务登录已失效，请重新登录"))
                         return true
                     }
                     return false
                 }
+                override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
+                    if (url != "about:blank" && eduOrigin(url) != expectedOrigin) {
+                        v.stopLoading()
+                        invalidateEduVerification(ctx)
+                        result.completeExceptionally(IllegalStateException("已阻止非教务 HTTPS 跳转，请重新登录；原数据已保留"))
+                    }
+                }
                 override fun onPageFinished(v: WebView, url: String) {
-                    if (eduOrigin(url, compatHttp) == expectedOrigin) result.complete(Unit)
+                    if (eduOrigin(url) == expectedOrigin) result.complete(Unit)
                     else if (url != "about:blank") result.completeExceptionally(
                         IllegalStateException("教务登录已失效，请重新登录"))
                 }
@@ -280,6 +313,7 @@ private suspend fun readEduInBackground(ctx: Context, kind: EduReadKind): JSONOb
                 }
                 override fun onReceivedSslError(v: WebView, handler: SslErrorHandler, error: SslError) {
                     handler.cancel()
+                    invalidateEduVerification(ctx)
                     result.completeExceptionally(IllegalStateException("教务 HTTPS 证书验证失败，原数据已保留"))
                 }
             }
@@ -287,7 +321,11 @@ private suspend fun readEduInBackground(ctx: Context, kind: EduReadKind): JSONOb
             withTimeoutOrNull(15_000L) { result.await() }
                 ?: error("教务连接超时，请检查网络；原数据已保留")
             delay(500)
-            readAuthorizedEduPage(view, kind, compatHttp)
+            if (view.evaluateEdu(EDU_PAGE_STATE) == "login") {
+                invalidateEduVerification(ctx)
+                error("教务登录已失效，请重新登录；原数据已保留")
+            }
+            readAuthorizedEduPage(view, kind)
         } finally {
             view.stopLoading()
             view.destroy()

@@ -287,7 +287,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
                 updateAvatar { clearAvatar(ctx) }
             }
             "账号" -> {
-                clearEduSessionCookies()
+                clearEduSessionCookies(ctx)
                 prefs.edit().remove(KEY_USER).remove(KEY_PASS).apply()
                 account=""
                 ctx.feedback(Touch.Success)

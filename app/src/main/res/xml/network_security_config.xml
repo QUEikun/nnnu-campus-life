@@ -22,9 +22,6 @@
         <domain includeSubdomains="true">unionpay.com</domain>
         <domain includeSubdomains="true">hitokoto.cn</domain>
     </domain-config>
-    <!-- 本校教务 / 统一身份认证目前仍走 HTTP（HTTPS 无响应），必须放行；
-         baidu.com 的 HTTP 探测是校园网「能否上外网」的判据，也不要钉死 HTTPS -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">nnnu.edu.cn</domain>
-    </domain-config>
+    <!-- Campus portal IP probes retain their existing private-network handling.
+         The university public domains, including education and SSO, never permit HTTP. -->
 </network-security-config>

@@ -6,32 +6,41 @@ import org.junit.Test
 import java.time.LocalDate
 
 class EduWebReaderTest {
-    @Test fun legacyHttpRequiresExplicitOptInAndExactOrigin() {
+    @Test fun educationOriginRejectsHttpAndLookalikes() {
         assertTrue(isEduOrigin(EDU_OFFICIAL_URL))
-        assertFalse(isEduOrigin(EDU_COMPAT_HTTP_URL))
-        assertTrue(isEduOrigin(EDU_COMPAT_HTTP_URL, true))
-        assertEquals("http://jw.nnnu.edu.cn", eduOrigin("http://jw.nnnu.edu.cn:80/jsxsd/", true))
-        assertFalse(isEduOrigin("http://jw.nnnu.edu.cn:8080/jsxsd/", true))
-        assertFalse(isEduOrigin("http://jw.nnnu.edu.cn.evil.example/jsxsd/", true))
-        assertFalse(isEduOrigin("http://evil.example@jw.nnnu.edu.cn/jsxsd/", true))
-        assertFalse(isEduOrigin("https://jw.nnnu.edu.cn:444/jsxsd/", true))
+        assertFalse(isEduOrigin("http://jw.nnnu.edu.cn/jsxsd/"))
+        assertFalse(isEduOrigin("http://jw.nnnu.edu.cn:80/jsxsd/"))
+        assertFalse(isEduOrigin("https://jw.nnnu.edu.cn.evil.example/jsxsd/"))
+        assertFalse(isEduOrigin("https://evil.example@jw.nnnu.edu.cn/jsxsd/"))
+        assertFalse(isEduOrigin("https://jw.nnnu.edu.cn:444/jsxsd/"))
     }
 
-    @Test fun browserPolicyAllowsOnlyExplicitOfficialHttp() {
-        assertTrue(isEduBrowserUrl("https://auth.nnnu.edu.cn/login"))
+    @Test fun browserPolicyOnlyAllowsOfficialHttps() {
+        assertTrue(isEduBrowserUrl("https://sso.nnnu.edu.cn/login"))
         assertTrue(isEduBrowserUrl("https://open.work.weixin.qq.com/wwopen/sso/qrConnect"))
-        assertFalse(isEduBrowserUrl(EDU_COMPAT_HTTP_SSO_URL))
-        assertTrue(isEduBrowserUrl(EDU_COMPAT_HTTP_SSO_URL, true))
-        assertFalse(isEduBrowserUrl("http://auth.nnnu.edu.cn/anything", true))
-        assertFalse(isEduBrowserUrl("http://evil.example/", true))
-        assertFalse(isEduBrowserUrl("https://nnnu.edu.cn.evil.example/", true))
+        assertFalse(isEduBrowserUrl("http://jw.nnnu.edu.cn/sso.jsp"))
+        assertFalse(isEduBrowserUrl("http://sso.nnnu.edu.cn/login"))
+        assertFalse(isEduBrowserUrl("https://evil.example/"))
+        assertFalse(isEduBrowserUrl("https://nnnu.edu.cn.evil.example/"))
+        assertFalse(isEduBrowserUrl("https://evil.example@jw.nnnu.edu.cn/"))
+        assertFalse(isEduBrowserUrl("https://sso.nnnu.edu.cn:8443/login"))
     }
 
-    @Test fun defaultEntryNeverAutomaticallyDowngrades() {
-        assertEquals(EDU_OFFICIAL_URL, eduEntryUrl(false))
-        assertEquals(EDU_OFFICIAL_SSO_URL, eduEntryUrl(false, true))
-        assertEquals(EDU_COMPAT_HTTP_URL, eduEntryUrl(true))
-        assertEquals(EDU_COMPAT_HTTP_SSO_URL, eduEntryUrl(true, true))
+    @Test fun allOfficialEntryCandidatesAreHttps() {
+        assertEquals(listOf(EDU_OFFICIAL_URL, EDU_OFFICIAL_SSO_URL), eduEntryCandidates(false))
+        assertEquals(listOf(EDU_OFFICIAL_SSO_URL, EDU_OFFICIAL_SELECTION_URL), eduEntryCandidates(true))
+        assertTrue(eduEntryCandidates(true).all(::isEduBrowserUrl))
+        assertTrue(eduEntryCandidates(false).all(::isEduBrowserUrl))
+        assertEquals("https", java.net.URI(EDU_OFFICIAL_VPN_URL).scheme)
+        assertEquals("atrust.nnnu.edu.cn", java.net.URI(EDU_OFFICIAL_VPN_URL).host)
+    }
+
+    @Test fun fallbackOnlyForInitialFailedEntryAndOnlyOnce() {
+        assertTrue(canTryEduFallback(EDU_OFFICIAL_URL, EDU_OFFICIAL_URL, false))
+        assertTrue(canTryEduFallback(EDU_OFFICIAL_SSO_URL, EDU_OFFICIAL_SSO_URL, false))
+        assertFalse(canTryEduFallback(EDU_OFFICIAL_URL, EDU_OFFICIAL_URL, true))
+        assertFalse(canTryEduFallback(EDU_OFFICIAL_SSO_URL, EDU_OFFICIAL_URL, false))
+        assertFalse(canTryEduFallback(EDU_OFFICIAL_SSO_URL+"?ticket=example", EDU_OFFICIAL_SSO_URL, false))
     }
     @Test fun serverTermIsMatchedToSelectedSemester() {
         assertEquals(true, eduTermMatches("2026-2027-1", LocalDate.parse("2026-09-07")))

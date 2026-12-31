@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         // Remove the legacy private QR file from installations upgraded from v0.46.
         runCatching { java.io.File(filesDir, "wxpay_code.img").delete() }
         SecretBox.init(this)
+        com.qzc.campuslife.data.initEduSecurityPolicy(this)
         ReminderCenter.ensureChannel(this)
         ReminderCenter.ensureDefaults(this)
         ensureLockDefault(this)

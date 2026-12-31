@@ -76,13 +76,20 @@ fun NetAuthScreen() {
     var webUrl by remember { mutableStateOf<String?>(null) }
     var webAuto by remember { mutableStateOf(false) }
 
-    fun save() {
+    fun save(): Boolean {
+        val secured = encodePass(pass)
+        if (pass.isNotEmpty() && !secured.startsWith("v2:")) {
+            status = "本机安全存储暂不可用，未保存密码"
+            auto = prefs.getBoolean(CampusNetAuth.KEY_AUTO, false)
+            return false
+        }
         prefs.edit()
             .putString(CampusNetAuth.KEY_USER, user.trim())
-            .putString(CampusNetAuth.KEY_PASS, encodePass(pass))
+            .putString(CampusNetAuth.KEY_PASS, secured)
             .putBoolean(CampusNetAuth.KEY_AUTO, auto)
             .putString(CampusNetAuth.KEY_GATEWAYS, gwText.trim())
             .apply()
+        return true
     }
 
     fun check() {
@@ -103,7 +110,7 @@ fun NetAuthScreen() {
     }
 
     fun oneKey() {
-        save()
+        if (!save()) return
         if (user.isBlank() || pass.isBlank()) {
             status = "先把学号和密码填上（只存本机）"
             return
