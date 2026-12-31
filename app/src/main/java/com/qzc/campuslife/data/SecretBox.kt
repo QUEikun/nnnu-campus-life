@@ -100,6 +100,12 @@ object SecretBox {
             if (secured.startsWith(PREFIX)) editor.putString(k, secured) else editor.remove(k)
             changed = true
         }
+        val account = prefs.getString("edu_user", "").orEmpty()
+        if (account.isNotEmpty() && !account.startsWith(PREFIX)) {
+            val secured = encrypt(account)
+            if (secured.startsWith(PREFIX)) editor.putString("edu_user", secured) else editor.remove("edu_user")
+            changed = true
+        }
         if (changed) editor.apply()
     }
 

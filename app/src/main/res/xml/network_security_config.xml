@@ -22,6 +22,10 @@
         <domain includeSubdomains="true">unionpay.com</domain>
         <domain includeSubdomains="true">hitokoto.cn</domain>
     </domain-config>
-    <!-- Campus portal IP probes retain their existing private-network handling.
-         The university public domains, including education and SSO, never permit HTTP. -->
+    <!-- Legacy school education endpoint only. The HTTPS identity provider and
+         all other university subdomains remain HTTPS-only. The education app
+         additionally requires the user's one-time disclosure before HTTP use. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">jw.nnnu.edu.cn</domain>
+    </domain-config>
 </network-security-config>

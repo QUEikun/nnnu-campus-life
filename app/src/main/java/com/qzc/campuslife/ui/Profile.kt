@@ -120,7 +120,7 @@ internal fun ProfileScreen(locked:Boolean,onLock:(Boolean)->Unit,refreshTick:Int
     val scope=rememberCoroutineScope()
     var enabled by remember { mutableStateOf(prefs.getBoolean(TOUCH_ENABLED,true)) }
     var level by remember { mutableIntStateOf(prefs.getInt(TOUCH_LEVEL,1).coerceIn(0,2)) }
-    var account by remember(refreshTick) { mutableStateOf(prefs.getString(KEY_USER,"").orEmpty()) }
+    var account by remember(refreshTick) { mutableStateOf(decodeEduAccount(prefs.getString(KEY_USER,"").orEmpty())) }
     var dialog by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     fun editNickname() {

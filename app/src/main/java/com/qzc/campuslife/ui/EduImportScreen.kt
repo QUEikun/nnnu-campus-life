@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -62,6 +63,8 @@ internal const val MODE_CAS = "cas"
 internal const val MODE_WXWORK = "wxwork"
 internal fun encodePass(raw: String): String = SecretBox.encrypt(raw)
 internal fun decodePass(encoded: String): String = SecretBox.decrypt(encoded)
+internal fun decodeEduAccount(stored: String): String =
+    if (stored.startsWith("v2:")) SecretBox.decrypt(stored) else stored
 internal fun quoteJs(s: String): String = JSONObject.quote(s)
 
 private enum class EduLoginMode { PAGE, ASSISTED, SCHOOL_SSO }
@@ -98,15 +101,17 @@ internal fun EduPortalScreen(
     val prefs = remember(ctx) { IcsStore.prefs(ctx) }
     val scope = rememberCoroutineScope()
     val finish by rememberUpdatedState(onImported)
-    var mode by remember { mutableStateOf(EduLoginMode.PAGE) }
-    var fallbackUsed by remember { mutableStateOf(false) }
-    var user by remember { mutableStateOf(prefs.getString(KEY_USER, "") ?: "") }
+    var mode by remember { mutableStateOf(EduLoginMode.SCHOOL_SSO) }
+    var accepted by remember { mutableStateOf(prefs.getBoolean(EDU_COMPAT_ACK, false)) }
+    var confirmTraditional by remember { mutableStateOf(false) }
+    var user by remember { mutableStateOf(decodeEduAccount(prefs.getString(KEY_USER, "") ?: "")) }
     var pass by remember { mutableStateOf("") }
     var accountOpen by remember { mutableStateOf(false) }
     var view by remember { mutableStateOf<WebView?>(null) }
     var status by remember { mutableStateOf("正在打开学校官方教务网页…") }
     var loading by remember { mutableStateOf(true) }
     var canBack by remember { mutableStateOf(false) }
+    var traditionalAllowed by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
     var successful by remember { mutableStateOf(false) }
@@ -116,28 +121,22 @@ internal fun EduPortalScreen(
     var mainError by remember { mutableStateOf(false) }
 
     val itemName = if (kind == EduReadKind.COURSES) "课表" else "考试安排"
-    fun entryCandidates() = eduEntryCandidates(mode == EduLoginMode.SCHOOL_SSO)
-    fun startUrl() = entryCandidates()[if (fallbackUsed) 1 else 0]
+    fun startUrl() = if (mode == EduLoginMode.PAGE && traditionalAllowed)
+        EDU_COMPAT_TRADITIONAL_URL else EDU_COMPAT_LOGIN_URL
 
-    fun trySecureFallback(web: WebView, failedUrl: String?): Boolean {
-        if (!canTryEduFallback(failedUrl, entryCandidates().first(), fallbackUsed)) return false
-        fallbackUsed = true
-        accountOpen = false
-        pass = ""
-        generation++
-        readJob?.cancel()
-        pageJob?.cancel()
-        loadWatch?.cancel()
-        reading = false
-        mainError = true // Ignore late callbacks for the failed request.
-        loading = true
-        status = "教务 HTTPS 入口暂不可用，正在尝试学校另一官方安全入口…"
-        val alternative = entryCandidates()[1]
-        web.stopLoading()
-        web.post { if (view === web && fallbackUsed) web.loadUrl(alternative) }
-        return true
+    if (!accepted) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("教务兼容登录") },
+            text = { Text("默认通过学校 HTTPS 统一认证输入密码，登录后学校旧教务系统可能使用未加密的 HTTP，会话和课表数据存在被截获的风险。账号密码仅加密保存在本机，建议在可信校园网络中登录。此提示仅首次确认。") },
+            confirmButton = { TextButton(onClick = {
+                prefs.edit().putBoolean(EDU_COMPAT_ACK, true).apply()
+                accepted = true
+            }) { Text("继续登录") } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("暂不登录") } }
+        )
+        return
     }
-
     fun reload() {
         val web = view ?: return
         readJob?.cancel()
@@ -146,7 +145,6 @@ internal fun EduPortalScreen(
         reading = false
         loading = true
         successful = false
-        fallbackUsed = false
         mainError = false
         status = "正在打开学校官方网页…"
         web.stopLoading()
@@ -154,8 +152,8 @@ internal fun EduPortalScreen(
     }
 
     fun grab(web: WebView) {
-        if (successful || reading || mainError || !isEduOrigin(web.url)) {
-            if (!isEduOrigin(web.url)) status = "请先通过学校网页完成登录，再返回教务页面"
+        if (successful || reading || mainError || !isEduOrigin(web.url, accepted)) {
+            if (!isEduOrigin(web.url, accepted)) status = "请先通过学校网页完成登录，再返回教务页面"
             return
         }
         val requestGeneration = generation
@@ -163,11 +161,12 @@ internal fun EduPortalScreen(
         status = "正在读取已登录的$itemName …"
         readJob = scope.launch {
             try {
-                val payload = readAuthorizedEduPage(web, kind)
+                val payload = readAuthorizedEduPage(web, kind, accepted)
                 if (view !== web || requestGeneration != generation) return@launch
+                val verifiedOrigin = eduOrigin(web.url, accepted)
                 finish(payload)
                 successful = true
-                markEduSessionVerified(ctx)
+                markEduSessionVerified(ctx, verifiedOrigin)
                 status = "已读取并保存$itemName"
             } catch (e: CancellationException) {
                 throw e
@@ -187,32 +186,40 @@ internal fun EduPortalScreen(
             status = "请先填写学号与密码（仅保存在本机）"
             return
         }
-        // User explicitly requests filling; never auto-submit, solve CAPTCHA, or inject into SSO.
-        if (!isEduOrigin(web.url)) {
-            status = "仅在学校官方传统教务登录页辅助填表，请在统一认证页手动登录"
-            return
-        }
+        // Save locally even if the portal is temporarily unavailable.
+        // Filling is separate and limited to a validated HTTPS form; never submit or solve CAPTCHA.
         val account = user.trim()
         val password = pass
         // Encrypt before persisting. A failed encryption must not store plaintext.
         runCatching {
             val encoded = encodePass(password)
-            require(encoded.startsWith("v2:")) { "密码无法安全保存" }
-            prefs.edit().putString(KEY_USER, account).putString(KEY_PASS, encoded)
+            val encodedAccount = encodePass(account)
+            require(encoded.startsWith("v2:") && encodedAccount.startsWith("v2:")) { "账号或密码无法安全保存" }
+            prefs.edit().putString(KEY_USER, encodedAccount).putString(KEY_PASS, encoded)
                 .putString(KEY_URL, EDU_OFFICIAL_URL).apply()
         }.onFailure {
             status = "账号安全保存失败，仍可在官方网页手动登录"
             return
         }
+        val login = runCatching { java.net.URI(web.url.orEmpty()) }.getOrNull()
+        if (login?.scheme != "https" || login.host !in listOf("jw.nnnu.edu.cn", "sso.nnnu.edu.cn") ||
+            login.port !in listOf(-1, 443)) {
+            status = "账号密码已加密保存在本机；HTTP 页面不会自动填入密码"
+            return
+        }
         scope.launch {
             val response = web.evaluateEdu("""
                 (function(u,p){
-                  if(location.origin!=='https://jw.nnnu.edu.cn')return 'blocked';
-                  var ue=document.querySelector('#userAccount,input[name=userAccount]');
-                  var pe=document.querySelector('#userPassword,input[name=userPassword]');
-                  if(!ue||!pe||pe.type!=='password'||(!ue.offsetWidth&&!ue.offsetHeight)||(!pe.offsetWidth&&!pe.offsetHeight))return 'noform';
-                  if(ue.form!==pe.form)return 'blocked';
-                  if(pe.form){try{if(new URL(pe.form.getAttribute('action')||location.href,location.href).origin!=='https://jw.nnnu.edu.cn')return 'blocked'}catch(e){return 'blocked'}}
+                  var orig=location.origin;
+                  if(orig!=='https://jw.nnnu.edu.cn' && orig!=='https://sso.nnnu.edu.cn')return 'blocked';
+                  if(orig==='https://sso.nnnu.edu.cn' && location.pathname!=='/login')return 'blocked';
+                  var visible=function(n){return n && !n.disabled && !n.readOnly && (n.offsetWidth||n.offsetHeight)};
+                  var us=Array.from(document.querySelectorAll('#userAccount,input[name=userAccount],input[name=username],input#username,input#loginName,input[name=loginName]')).filter(visible);
+                  var ps=Array.from(document.querySelectorAll('#userPassword,input[name=userPassword],input[name=password],input#password')).filter(n=>visible(n)&&n.type==='password');
+                  if(us.length!==1||ps.length!==1)return 'noform';
+                  var ue=us[0],pe=ps[0];
+                  if(ue.form!==pe.form||!pe.form)return 'blocked';
+                  try{if(new URL(pe.form.getAttribute('action')||location.href,location.href).origin!==orig)return 'blocked'}catch(e){return 'blocked'}
                   var set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
                   set.call(ue,u);ue.dispatchEvent(new Event('input',{bubbles:true}));ue.dispatchEvent(new Event('change',{bubbles:true}));
                   set.call(pe,p);pe.dispatchEvent(new Event('input',{bubbles:true}));pe.dispatchEvent(new Event('change',{bubbles:true}));
@@ -220,7 +227,7 @@ internal fun EduPortalScreen(
                 })(${JSONObject.quote(account)},${JSONObject.quote(password)})
             """.trimIndent())
             status = if (response == "filled") "账号密码已辅助填入，请完成网页验证码并亲自点击登录"
-                else "尚未识别到官方传统登录表单，请手动登录或再次打开网页登录"
+                else "账号密码已加密保存在本机；未识别到安全表单，请在学校网页手动登录"
             if (response == "filled") accountOpen = false
         }
     }
@@ -228,16 +235,24 @@ internal fun EduPortalScreen(
     fun openOfficialBrowser() {
         runCatching {
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(startUrl())))
-            status = "已打开官方浏览器入口；浏览器会话独立；请确认地址仍为学校 HTTPS，App 无法读取外部浏览器登录数据"
+            status = "已打开官方浏览器入口；浏览器会话独立，App 无法读取外部浏览器登录数据"
         }.onFailure { status = "未找到浏览器，请在官方网页中重试" }
     }
 
-    fun openOfficialVpn() {
-        runCatching {
-            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(EDU_OFFICIAL_VPN_URL)))
-            status = "已打开学校官网公布的 VPN；如已连接，可返回重试 HTTPS 教务。VPN 是否支持学生访问需以学校实际服务为准。"
-        }.onFailure { status = "无法打开学校官方 VPN，可通过学校官网的快速链接访问" }
-    }
+    if (confirmTraditional) AlertDialog(
+        onDismissRequest = { confirmTraditional = false },
+        title = { Text("传统兼容登录") },
+        text = { Text("传统教务页面使用 HTTP，输入的账号密码可能被截获。建议优先返回统一认证。若确实无法登录，请仅在你信任的网络手动操作；App 不会在 HTTP 页面辅助填密码。") },
+        confirmButton = { TextButton(onClick = {
+            confirmTraditional = false
+            traditionalAllowed = true
+            accountOpen = false
+            pass = ""
+            mode = EduLoginMode.PAGE
+            reload()
+        }) { Text("继续传统登录") } },
+        dismissButton = { TextButton(onClick = { confirmTraditional = false }) { Text("返回统一认证") } }
+    )
 
     BackHandler { if (canBack && view?.canGoBack() == true) view?.goBack() else onDismiss() }
 
@@ -247,20 +262,23 @@ internal fun EduPortalScreen(
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf(
-                            EduLoginMode.PAGE to "官方网页登录",
+                            EduLoginMode.SCHOOL_SSO to "统一认证/扫码",
                             EduLoginMode.ASSISTED to "账号辅助",
-                            EduLoginMode.SCHOOL_SSO to "统一认证入口"
+                            EduLoginMode.PAGE to "传统网页登录"
                         ).forEach { (choice, label) ->
                             val choose: () -> Unit = {
-                                if (choice != mode) {
+                                if (choice == EduLoginMode.PAGE && !traditionalAllowed) {
+                                    confirmTraditional = true
+                                } else if (choice != mode) {
                                     val previous = mode
                                     mode = choice
                                     accountOpen = choice == EduLoginMode.ASSISTED
                                     if (accountOpen) {
-                                        user = prefs.getString(KEY_USER, "") ?: ""
+                                        user = decodeEduAccount(prefs.getString(KEY_USER, "") ?: "")
                                         pass = decodePass(prefs.getString(KEY_PASS, "") ?: "")
                                     } else pass = ""
-                                    if (choice == EduLoginMode.SCHOOL_SSO || previous == EduLoginMode.SCHOOL_SSO || fallbackUsed) reload()
+                                    if (previous == EduLoginMode.PAGE || choice == EduLoginMode.PAGE ||
+                                        (choice == EduLoginMode.ASSISTED && !view?.url.orEmpty().startsWith("https://"))) reload()
                                 } else if (choice == EduLoginMode.ASSISTED) accountOpen = !accountOpen
                             }
                             if (mode == choice) {
@@ -272,14 +290,10 @@ internal fun EduPortalScreen(
                     }
                     Text(status, fontSize = 12.sp, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("HTTPS 安全模式 · 不传输明文凭据；无连接时保留离线课表。",
-                            modifier = Modifier.weight(1f), fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(onClick = { openOfficialVpn() }) { Text("官方 VPN", fontSize = 11.sp) }
-                    }
+                    Text("默认兼容 · HTTPS 密码认证优先，旧教务 HTTP 会话与数据可能不加密。",
+                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (mode == EduLoginMode.SCHOOL_SSO) {
-                        Text("学校官网公布此入口为企业微信扫码登录；若网页提供统一身份认证，请按其实际提示操作。",
+                        Text("优先使用学校统一认证网页所提供的账号或扫码方式。",
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (mode == EduLoginMode.ASSISTED && accountOpen) {
@@ -322,17 +336,17 @@ internal fun EduPortalScreen(
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? =
-                                blockInsecureEduResource(r.url.toString())
+                                blockInsecureEduResource(r.url.toString(), accepted)
                             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                                 if (!r.isForMainFrame) return false
-                                if (isEduBrowserUrl(r.url.toString())) return false
+                                if (isEduBrowserUrl(r.url.toString(), accepted)) return false
                                 mainError = true
                                 loading = false
-                                status = "已阻止不安全或非官方的网页跳转；请使用学校 HTTPS 或官方 VPN，原数据已保留"
+                                status = "已阻止非学校官方入口的跳转，原数据已保留"
                                 return true
                             }
                             override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
-                                if (!url.isNullOrBlank() && url != "about:blank" && !isEduBrowserUrl(url)) {
+                                if (!url.isNullOrBlank() && url != "about:blank" && !isEduBrowserUrl(url, accepted)) {
                                     generation++
                                     readJob?.cancel()
                                     pageJob?.cancel()
@@ -341,7 +355,7 @@ internal fun EduPortalScreen(
                                     loading = false
                                     reading = false
                                     v.stopLoading()
-                                    status = "已阻止不受支持的网页跳转；未自动降级或填入密码"
+                                    status = "已阻止不受支持的网页跳转；未向其他地址填入密码"
                                     return
                                 }
                                 generation++
@@ -356,26 +370,22 @@ internal fun EduPortalScreen(
                                 loadWatch = scope.launch {
                                     delay(15_000)
                                     if (view === v && generation == g && loading) {
-                                        if (!trySecureFallback(v, url)) status = "安全网页响应较慢，请检查校园网或官方 VPN；原数据已保留"
+                                        status = "学校网页响应较慢，请检查网络或尝试传统网页登录；原数据已保留"
                                     }
                                 }
                             }
                             override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
                                 if (r.isForMainFrame) {
-                                    if (fallbackUsed && r.url.toString().trimEnd('/') == entryCandidates().first().trimEnd('/')) return
                                     mainError = true
                                     loading = false
-                                    if (!trySecureFallback(v, r.url.toString()))
-                                        status = "学校 HTTPS 网页无法连接（${e.errorCode}）；请检查校园网或官方 VPN，原数据已保留"
+                                        status = "学校网页无法连接（${e.errorCode}）；请重试或选择传统网页登录，原数据已保留"
                                 }
                             }
                             override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: WebResourceResponse) {
                                 if (r.isForMainFrame) {
-                                    if (fallbackUsed && r.url.toString().trimEnd('/') == entryCandidates().first().trimEnd('/')) return
                                     mainError = true
                                     loading = false
-                                    if (!trySecureFallback(v, r.url.toString()))
-                                        status = "安全入口返回 ${e.statusCode}；可稍后重试或通过学校官方 VPN 访问"
+                                        status = "学校服务器返回 ${e.statusCode}；可重试或选择传统网页登录"
                                 }
                             }
                             override fun onReceivedSslError(v: WebView, handler: SslErrorHandler, error: SslError) {
@@ -386,11 +396,11 @@ internal fun EduPortalScreen(
                                 status = "学校网页 HTTPS 证书验证失败，已停止连接；不会绕过证书验证"
                             }
                             override fun onPageFinished(v: WebView, url: String?) {
-                                if (url != v.url || (fallbackUsed && mainError && url != entryCandidates()[1])) return
+                                if (url != v.url) return
                                 loading = false
                                 canBack = v.canGoBack()
                                 loadWatch?.cancel()
-                                if (mainError || !isEduBrowserUrl(url)) return
+                                if (mainError || !isEduBrowserUrl(url, accepted)) return
                                 val g = generation
                                 pageJob = scope.launch {
                                     // SSO writes its login form asynchronously after onPageFinished.
@@ -410,20 +420,20 @@ internal fun EduPortalScreen(
                                         state == "service_unavailable" -> {
                                             mainError = true
                                             invalidateEduVerification(ctx)
-                                            status = "学校认证提示应用未对接安全服务；请通过官方 VPN 后重试，原数据已保留"
+                                            status = "学校认证入口暂未对接，请选择传统网页登录，原数据已保留"
                                         }
                                         state == "blank" || state == null -> {
                                             status = "网页目前没有可见内容，可重试或用浏览器打开官方入口"
                                         }
-                                        !isEduOrigin(current) || current.orEmpty().contains("/sso.jsp") -> {
+                                        !isEduOrigin(current, accepted) || current.orEmpty().contains("/sso.jsp") -> {
                                             status = if (current.orEmpty().startsWith("https://sso.nnnu.edu.cn/"))
-                                                if (state == "login") "已进入学校 HTTPS 统一认证，请手动完成；仅在安全返回教务后读取$itemName"
+                                                if (state == "login") "已进入学校 HTTPS 统一认证，请手动完成；返回教务系统后读取$itemName"
                                                 else "学校认证网页已加载，请按官网实际提示操作；未确认登录成功"
                                             else "请完成学校网页所要求的认证，返回教务系统后读取$itemName"
                                         }
                                         state == "login" -> {
                                             invalidateEduVerification(ctx)
-                                            status = "请在学校 HTTPS 网页完成登录及验证码；账号辅助只填表，不自动提交"
+                                            status = "请按学校网页提示手动登录；HTTP 页面不会辅助填密码"
                                         }
                                         state == "page" && !successful -> {
                                             status = "学校网页已加载，正在检查是否已登录"

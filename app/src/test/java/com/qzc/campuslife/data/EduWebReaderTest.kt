@@ -10,6 +10,10 @@ class EduWebReaderTest {
         assertTrue(isEduOrigin(EDU_OFFICIAL_URL))
         assertFalse(isEduOrigin("http://jw.nnnu.edu.cn/jsxsd/"))
         assertFalse(isEduOrigin("http://jw.nnnu.edu.cn:80/jsxsd/"))
+        assertTrue(isEduOrigin(EDU_COMPAT_TRADITIONAL_URL, true))
+        assertFalse(isEduOrigin("http://jw.nnnu.edu.cn.evil.example/", true))
+        assertFalse(isEduOrigin("http://jw.nnnu.edu.cn:8080/", true))
+        assertFalse(isEduOrigin("http://evil.example@jw.nnnu.edu.cn/", true))
         assertFalse(isEduOrigin("https://jw.nnnu.edu.cn.evil.example/jsxsd/"))
         assertFalse(isEduOrigin("https://evil.example@jw.nnnu.edu.cn/jsxsd/"))
         assertFalse(isEduOrigin("https://jw.nnnu.edu.cn:444/jsxsd/"))
@@ -19,6 +23,9 @@ class EduWebReaderTest {
         assertTrue(isEduBrowserUrl("https://sso.nnnu.edu.cn/login"))
         assertTrue(isEduBrowserUrl("https://open.work.weixin.qq.com/wwopen/sso/qrConnect"))
         assertFalse(isEduBrowserUrl("http://jw.nnnu.edu.cn/sso.jsp"))
+        assertTrue(isEduBrowserUrl("http://jw.nnnu.edu.cn/sso.jsp", true))
+        assertFalse(isEduBrowserUrl("http://sso.nnnu.edu.cn/login", true))
+        assertFalse(isEduBrowserUrl("http://jw.nnnu.edu.cn.evil.example/", true))
         assertFalse(isEduBrowserUrl("http://sso.nnnu.edu.cn/login"))
         assertFalse(isEduBrowserUrl("https://evil.example/"))
         assertFalse(isEduBrowserUrl("https://nnnu.edu.cn.evil.example/"))
@@ -29,10 +36,19 @@ class EduWebReaderTest {
     @Test fun allOfficialEntryCandidatesAreHttps() {
         assertEquals(listOf(EDU_OFFICIAL_URL, EDU_OFFICIAL_SSO_URL), eduEntryCandidates(false))
         assertEquals(listOf(EDU_OFFICIAL_SSO_URL, EDU_OFFICIAL_SELECTION_URL), eduEntryCandidates(true))
-        assertTrue(eduEntryCandidates(true).all(::isEduBrowserUrl))
-        assertTrue(eduEntryCandidates(false).all(::isEduBrowserUrl))
+        assertTrue(eduEntryCandidates(true).all { isEduBrowserUrl(it) })
+        assertTrue(eduEntryCandidates(false).all { isEduBrowserUrl(it) })
         assertEquals("https", java.net.URI(EDU_OFFICIAL_VPN_URL).scheme)
         assertEquals("atrust.nnnu.edu.cn", java.net.URI(EDU_OFFICIAL_VPN_URL).host)
+    }
+
+    @Test fun defaultCompatCredentialsUseHttpsAndOnlyOfficialLegacyCallback() {
+        val u = java.net.URI(EDU_COMPAT_LOGIN_URL)
+        assertEquals("https", u.scheme)
+        assertEquals("sso.nnnu.edu.cn", u.host)
+        assertEquals("service=http://jw.nnnu.edu.cn/sso.jsp", u.query)
+        assertTrue(isEduBrowserUrl(EDU_COMPAT_LOGIN_URL))
+        assertFalse(isEduOrigin(EDU_COMPAT_LOGIN_URL))
     }
 
     @Test fun fallbackOnlyForInitialFailedEntryAndOnlyOnce() {
