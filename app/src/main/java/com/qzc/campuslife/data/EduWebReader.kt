@@ -38,6 +38,26 @@ internal const val EDU_OFFICIAL_VPN_URL = "https://atrust.nnnu.edu.cn:1443/"
 // Exact HTTPS login redirect from the official HTTP SSO endpoint (school-registered callback).
 internal const val EDU_COMPAT_LOGIN_URL =
     "https://sso.nnnu.edu.cn/login?service=http%3A%2F%2Fjw.nnnu.edu.cn%2Fsso.jsp"
+// Enter through the actual school service first, so its own session and callback
+// (including a server-generated path parameter when present) are carried by WebView.
+internal const val EDU_COMPAT_SSO_ENTRY = "http://jw.nnnu.edu.cn/sso.jsp"
+internal const val EDU_COMPAT_SSO_CONTEXT_ENTRY = "http://jw.nnnu.edu.cn/jsxsd/sso.jsp"
+internal fun eduCompatEntry(alternate: Boolean): String =
+    if (alternate) EDU_COMPAT_SSO_CONTEXT_ENTRY else EDU_COMPAT_SSO_ENTRY
+
+// Only inspect route shape; never record a ticket, cookie, or query value.
+internal fun isEduSsoCallback(url: String?): Boolean = runCatching {
+    val uri = URI(url.orEmpty())
+    eduOrigin(url, true) != null &&
+        uri.path.substringBefore(';') in listOf("/sso.jsp", "/jsxsd/sso.jsp") &&
+        uri.rawQuery.orEmpty().split('&').any { it.substringBefore('=').equals("ticket", true) }
+}.getOrDefault(false)
+
+internal fun isEduIdentityLogin(url: String?): Boolean = runCatching {
+    val uri = URI(url.orEmpty())
+    isEduBrowserUrl(url) && uri.host.equals("sso.nnnu.edu.cn", true) && uri.path == "/login"
+}.getOrDefault(false)
+
 internal const val EDU_COMPAT_TRADITIONAL_URL = "http://jw.nnnu.edu.cn/jsxsd/"
 internal const val EDU_COMPAT_ACK = "edu_compat_disclosed_v1"
 private const val EDU_VERIFIED_ORIGIN = "edu_verified_origin"

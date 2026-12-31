@@ -119,10 +119,14 @@ internal fun EduPortalScreen(
     var pageJob by remember { mutableStateOf<Job?>(null) }
     var loadWatch by remember { mutableStateOf<Job?>(null) }
     var mainError by remember { mutableStateOf(false) }
+    var alternateEntry by remember { mutableStateOf(false) }
+    var reachedIdentity by remember { mutableStateOf(false) }
+    var reachedCallback by remember { mutableStateOf(false) }
+    var returnedToLogin by remember { mutableStateOf(false) }
 
     val itemName = if (kind == EduReadKind.COURSES) "课表" else "考试安排"
     fun startUrl() = if (mode == EduLoginMode.PAGE && traditionalAllowed)
-        EDU_COMPAT_TRADITIONAL_URL else EDU_COMPAT_LOGIN_URL
+        EDU_COMPAT_TRADITIONAL_URL else eduCompatEntry(alternateEntry)
 
     if (!accepted) {
         AlertDialog(
@@ -146,6 +150,9 @@ internal fun EduPortalScreen(
         loading = true
         successful = false
         mainError = false
+        reachedIdentity = false
+        reachedCallback = false
+        returnedToLogin = false
         status = "正在打开学校官方网页…"
         web.stopLoading()
         web.loadUrl(startUrl())
@@ -292,9 +299,15 @@ internal fun EduPortalScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("默认兼容 · HTTPS 密码认证优先，旧教务 HTTP 会话与数据可能不加密。",
                         fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (mode == EduLoginMode.SCHOOL_SSO) {
-                        Text("优先使用学校统一认证网页所提供的账号或扫码方式。",
+                    if (mode != EduLoginMode.PAGE) {
+                        Text(if (returnedToLogin) "认证返回登录页，请检查学校网页提示，或切换认证入口。"
+                            else "由教务入口建立会话，使用学校 HTTPS 认证网页。",
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = {
+                            alternateEntry = !alternateEntry
+                            reload()
+                        }) { Text(if (alternateEntry) "切换至校级认证入口" else "切换至教务系统认证入口",
+                            fontSize = 11.sp) }
                     }
                     if (mode == EduLoginMode.ASSISTED && accountOpen) {
                         Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
@@ -358,6 +371,11 @@ internal fun EduPortalScreen(
                                     status = "已阻止不受支持的网页跳转；未向其他地址填入密码"
                                     return
                                 }
+                                if (isEduSsoCallback(url)) reachedCallback = true
+                                if (isEduIdentityLogin(url)) {
+                                    if (reachedCallback) returnedToLogin = true
+                                    reachedIdentity = true
+                                }
                                 generation++
                                 val g = generation
                                 readJob?.cancel()
@@ -397,6 +415,11 @@ internal fun EduPortalScreen(
                             }
                             override fun onPageFinished(v: WebView, url: String?) {
                                 if (url != v.url) return
+                                if (isEduSsoCallback(url)) reachedCallback = true
+                                if (isEduIdentityLogin(url)) {
+                                    if (reachedCallback) returnedToLogin = true
+                                    reachedIdentity = true
+                                }
                                 loading = false
                                 canBack = v.canGoBack()
                                 loadWatch?.cancel()
@@ -425,6 +448,10 @@ internal fun EduPortalScreen(
                                         state == "blank" || state == null -> {
                                             status = "网页目前没有可见内容，可重试或用浏览器打开官方入口"
                                         }
+                                        returnedToLogin && isEduIdentityLogin(current) -> {
+                                            invalidateEduVerification(ctx)
+                                            status = "已返回学校统一认证登录页，认证会话尚未建立；可切换认证入口后重试。"
+                                        }
                                         !isEduOrigin(current, accepted) || current.orEmpty().contains("/sso.jsp") -> {
                                             status = if (current.orEmpty().startsWith("https://sso.nnnu.edu.cn/"))
                                                 if (state == "login") "已进入学校 HTTPS 统一认证，请手动完成；返回教务系统后读取$itemName"
@@ -433,7 +460,10 @@ internal fun EduPortalScreen(
                                         }
                                         state == "login" -> {
                                             invalidateEduVerification(ctx)
-                                            status = "请按学校网页提示手动登录；HTTP 页面不会辅助填密码"
+                                            if (reachedIdentity) returnedToLogin = true
+                                            status = if (reachedIdentity)
+                                                "学校返回教务登录页，未建立教务会话；可切换认证入口或传统网页登录。"
+                                            else "请按学校网页提示手动登录；HTTP 页面不会辅助填密码"
                                         }
                                         state == "page" && !successful -> {
                                             status = "学校网页已加载，正在检查是否已登录"

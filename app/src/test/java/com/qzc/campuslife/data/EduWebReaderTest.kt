@@ -51,6 +51,20 @@ class EduWebReaderTest {
         assertFalse(isEduOrigin(EDU_COMPAT_LOGIN_URL))
     }
 
+    @Test fun compatibilityStartsThroughOfficialServiceNotHardcodedCas() {
+        assertEquals("http://jw.nnnu.edu.cn/sso.jsp", eduCompatEntry(false))
+        assertEquals("http://jw.nnnu.edu.cn/jsxsd/sso.jsp", eduCompatEntry(true))
+        assertTrue(listOf(eduCompatEntry(false), eduCompatEntry(true)).all { isEduBrowserUrl(it, true) })
+        assertTrue(isEduSsoCallback("http://jw.nnnu.edu.cn/sso.jsp?ticket=example"))
+        assertTrue(isEduSsoCallback("http://jw.nnnu.edu.cn/jsxsd/sso.jsp;jsxsd=example?ticket=example"))
+        assertFalse(isEduSsoCallback(eduCompatEntry(false)))
+        assertFalse(isEduSsoCallback("https://evil.example/sso.jsp?ticket=example"))
+        assertFalse(isEduSsoCallback("http://jw.nnnu.edu.cn/other?ticket=example"))
+        assertTrue(isEduIdentityLogin(EDU_COMPAT_LOGIN_URL))
+        assertFalse(isEduIdentityLogin("http://sso.nnnu.edu.cn/login"))
+        assertFalse(isEduIdentityLogin("https://evil.example/login"))
+    }
+
     @Test fun fallbackOnlyForInitialFailedEntryAndOnlyOnce() {
         assertTrue(canTryEduFallback(EDU_OFFICIAL_URL, EDU_OFFICIAL_URL, false))
         assertTrue(canTryEduFallback(EDU_OFFICIAL_SSO_URL, EDU_OFFICIAL_SSO_URL, false))
