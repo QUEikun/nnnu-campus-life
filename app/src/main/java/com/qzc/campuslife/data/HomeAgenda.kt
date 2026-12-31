@@ -16,3 +16,9 @@ internal fun homeDayAgenda(date: LocalDate, courses: List<Occurrence>, exams: Li
 internal fun nextHomeCourse(courses: List<Occurrence>, now: LocalDateTime): Occurrence? =
     courses.asSequence().filter { it.date.atTime(it.start).isAfter(now) }
         .minWithOrNull(compareBy<Occurrence> { it.date }.thenBy { it.start })
+/** Only a confirmed, not-yet-started exam is eligible for the next-exam preview.
+ * Unparseable records stay in the full exam list; a running or completed exam is never called next.
+ */
+internal fun nextUpcomingHomeExam(exams: List<ScheduledExam>, now: LocalDateTime): ScheduledExam? =
+    exams.asSequence().filter { it.window?.start?.isAfter(now) == true }
+        .minByOrNull { requireNotNull(it.window).start }

@@ -26,6 +26,18 @@ class HomeAgendaTest {
         assertEquals(setOf(future, spanning), homeDayAgenda(jan, emptyList(), exams).exams.toSet())
         assertTrue(homeDayAgenda(jan.plusDays(1), emptyList(), exams).exams.isEmpty())
     }
+    @Test fun nextExamIsSingleNearestFutureEvenWhenInputUnordered() {
+        val past = ExamItem("已结束", "2026-12-31 08:00-09:00", "", "")
+        val ongoing = ExamItem("进行中", "2026-12-31 10:00-12:00", "", "")
+        val near = ExamItem("最近一场", "2026-12-31 15:00-17:00", "A201", "12")
+        val later = ExamItem("下周", "2027-01-02 09:00-10:00", "B101", "17")
+        val unknown = ExamItem("待定", "2027-01-01", "", "")
+        val rows = listOf(later, unknown, near, ongoing, past).map { ScheduledExam(it, it.window()) }
+        assertEquals(near, nextUpcomingHomeExam(rows, dec.atTime(11,0))?.item)
+        assertEquals(later, nextUpcomingHomeExam(rows, dec.atTime(15,0))?.item)
+        assertNull(nextUpcomingHomeExam(rows, jan.plusDays(1).atTime(9,0)))
+    }
+
     @Test fun selectsUpcomingCourseAcrossDatesAndExcludesAlreadyStarted() {
         assertEquals(a, nextHomeCourse(listOf(b, a), dec.atTime(7, 45)))
         assertEquals(b, nextHomeCourse(listOf(b, a), dec.atTime(8, 0)))

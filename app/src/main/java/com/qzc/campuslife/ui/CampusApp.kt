@@ -147,6 +147,7 @@ import com.qzc.campuslife.data.Occurrence
 import com.qzc.campuslife.data.Countdown
 import com.qzc.campuslife.data.homeDayAgenda
 import com.qzc.campuslife.data.nextHomeCourse
+import com.qzc.campuslife.data.nextUpcomingHomeExam
 import com.qzc.campuslife.data.window
 import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.EduStore
@@ -626,29 +627,12 @@ private fun HomeScreen(
     scrollState: LazyListState = rememberLazyListState()
 ) {
     val ctx = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val profilePrefs = remember { IcsStore.prefs(ctx) }
     val nickname = profileName(profilePrefs)
-    var netOnline by remember { mutableStateOf<Boolean?>(null) }
     val probeExec = remember { Executors.newSingleThreadExecutor() }
 
-    fun refresh() {
-        probeExec.execute {
-            // 没连 Wi-Fi 时不显示「校园网未认证」，避免移动数据下误报
-            val st = runCatching { CampusNetAuth.probe(ctx) }.getOrNull()
-            Handler(Looper.getMainLooper()).post { netOnline = if (st?.onWifi == true) st.online else null }
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refresh()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            probeExec.shutdownNow()
-        }
+    DisposableEffect(probeExec) {
+        onDispose { probeExec.shutdownNow() }
     }
     var quickIds by remember { mutableStateOf(loadQuick(ctx)) }
     var hiddenIds by remember { mutableStateOf(loadHidden(ctx)) }
@@ -746,13 +730,12 @@ private fun HomeScreen(
                     },
                     hero = {
                         if (stats == null) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 90.dp).officialHeroSurface(), contentAlignment = Alignment.Center) {
-                                Text("正在读取周历…", color = MaterialTheme.colorScheme.onSurface)
+                            LegacyHomeHeroSurface(Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 90.dp)) {
+                                Text("正在读取周历…", color = Color.White, modifier = Modifier.align(Alignment.Center))
                             }
-                        } else HeroCard(stats, netOnline, selectedDate = selectedDate, onSelectDate = onSelectDate,
-                            refreshing = refreshing, onRefresh = { onRefreshLocal(); refresh(); refreshQuote(force = true) },
-                            onOpenTimetable = { onOpen("timetable") }, onOpenExam = { onOpen("exam") },
-                            onOpenNetAuth = { onOpen("netauth") }, compact = compact)
+                        } else HeroCard(stats, selectedDate = selectedDate, onSelectDate = onSelectDate,
+                            refreshing = refreshing, onRefresh = { onRefreshLocal(); refreshQuote(force = true) },
+                            onOpenTimetable = { onOpen("timetable") }, onOpenExam = { onOpen("exam") }, compact = compact)
                     },
                     section = {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -947,18 +930,18 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun HeroCard(
     s: HomeStats,
-    netOnline: Boolean?,
     selectedDate: LocalDate,
     onSelectDate: (LocalDate) -> Unit,
     refreshing: Boolean,
     onRefresh: () -> Unit,
     onOpenTimetable: () -> Unit,
     onOpenExam: () -> Unit,
-    onOpenNetAuth: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false
 ) {
-    val now = rememberExamDisplay(s.exams).now
+    val display = rememberExamDisplay(s.exams)
+    val now = display.now
+    val upcomingExam = nextUpcomingHomeExam(display.rows, now)
     val today = now.toLocalDate()
     val monday = selectedDate.minusDays((selectedDate.dayOfWeek.value - 1).toLong())
     val week = ChronoUnit.WEEKS.between(s.semesterStart, monday).toInt() + 1
@@ -970,10 +953,8 @@ private fun HeroCard(
     val weekAgendas = remember(monday, s.courses, s.exams) {
         (0..6).map { homeDayAgenda(monday.plusDays(it.toLong()), s.courses, s.exams) }
     }
-    val nextCourse = if (selectedDate == today) nextHomeCourse(s.courses, now) else null
-    val shownNextIndex = if (nextCourse != null) agenda.courses.indexOf(nextCourse) else -1
-    val todayRemaining = if (selectedDate == today && agenda.courses.isNotEmpty()) agenda.courses.count { it.date.atTime(it.start).isAfter(now) } else null
-    val colors = MaterialTheme.colorScheme
+    val nextCourse = if (selectedDate == today) nextHomeCourse(s.courses, now) else agenda.courses.firstOrNull()
+    val hero = legacyHeroPalette(LocalCampusPalette.current, androidx.compose.foundation.isSystemInDarkTheme())
     var datePicker by rememberSaveable { mutableStateOf(false) }
     if (datePicker) {
         val picker = rememberDatePickerState(initialSelectedDateMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -996,126 +977,109 @@ private fun HeroCard(
     var agendaExpanded by remember(selectedDate) { mutableStateOf(false) }
     LaunchedEffect(agendaExpanded, selectedDate) { if (!agendaExpanded) heroScroll.scrollTo(0) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
-    val dense = compact || maxHeight < 235.dp || LocalDensity.current.fontScale > 1.2f
-    val tinyHero = maxHeight < 175.dp
-    Column(Modifier.fillMaxWidth().officialHeroSurface().clip(RoundedCornerShape(20.dp))
-        .verticalScroll(heroScroll).padding(horizontal = if (compact) 10.dp else 14.dp,
-            vertical = if (compact) 6.dp else 8.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).pressScale({ datePicker = true })) {
-                Text("${selectedDate.year} 年 ${selectedDate.monthValue} 月 ${selectedDate.dayOfMonth} 日 ▾",
-                    style = MaterialTheme.typography.labelMedium, color = colors.onSurface)
-                Text(weekLabel, color = colors.onSurface, style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold)
-            }
-            if (selectedDate != today) TextButton(onClick = { onSelectDate(today) }) { Text("今天") }
-            Box(Modifier.clip(CircleShape).background(colors.primary.copy(alpha = .09f))
-                .pressScale(onRefresh, enabled = !refreshing).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Text(if (refreshing) "刷新中" else "↻ 刷新", color = colors.onSurface,
-                    style = MaterialTheme.typography.labelLarge)
-            }
-        }
-        if (agendaExpanded && heroScroll.maxValue in 1 until Int.MAX_VALUE) Text("上下滑动查看完整日程",
-            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            repeat(7) { offset ->
-                val date = monday.plusDays(offset.toLong())
-                val selected = date == selectedDate
-                val entry = weekAgendas[offset]
-                val hasAgenda = entry.courses.isNotEmpty() || entry.exams.isNotEmpty()
-                val ink = if (selected) colors.onPrimary else colors.onSurface
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                    .background(if (selected) colors.primary else Color.Transparent)
-                    .selectable(selected = selected, role = Role.Button, onClick = { onSelectDate(date) })
-                    .semantics { contentDescription = "${date.monthValue}月${date.dayOfMonth}日，${entry.courses.size}门课程，${entry.exams.size}场考试" }
-                    .heightIn(min = 40.dp).padding(vertical = if (compact) 1.dp else 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("一二三四五六日"[offset].toString(), color = ink, style = MaterialTheme.typography.labelSmall)
-                    Text(date.dayOfMonth.toString(), color = ink,
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Box(Modifier.size(4.dp).background(if (hasAgenda) ink else Color.Transparent, CircleShape))
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).pressScale({ agendaExpanded = !agendaExpanded })
-            .padding(vertical = if (dense) 3.dp else 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                val dateTitle = if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程"
-                Text(if (dense) "$dateTitle  ${agenda.courses.size}课 · ${agenda.exams.size}考" else dateTitle,
-                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!dense) Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试${todayRemaining?.let { " · 待上 $it 节" }.orEmpty()}",
-                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text(if (agendaExpanded) "收起 ▲" else "展开日程 ›", style = MaterialTheme.typography.labelMedium,
-                color = colors.primary, maxLines = 1)
-        }
-        if (nextCourse != null) {
-            val start = nextCourse.date.atTime(nextCourse.start)
-            val countdown = if (java.time.Duration.between(now, start).toSeconds() < 60)
-                "不到 1 分钟后" else Countdown.until(now, start)
-            val timeLabel = "%02d:%02d–%02d:%02d".format(nextCourse.start.hour, nextCourse.start.minute,
-                nextCourse.end.hour, nextCourse.end.minute)
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(colors.primary.copy(alpha = .09f))
-                    .border(1.dp, colors.primary.copy(alpha = .14f), RoundedCornerShape(14.dp))
-                    .pressScale(onOpenTimetable).padding(horizontal = 12.dp, vertical = 5.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+        val dense = compact || maxHeight < 245.dp || LocalDensity.current.fontScale > 1.2f
+        // Keep the agenda expansion row completely visible even with big text and two upcoming entries.
+        val tight = maxHeight < 230.dp || (dense && LocalDensity.current.fontScale > 1.2f)
+        LegacyHomeHeroSurface(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().verticalScroll(heroScroll)
+                .padding(horizontal = if (dense) 12.dp else 16.dp, vertical = if (dense) 7.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (dense) 3.dp else 6.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (dense && !agendaExpanded) "下一节 · ${nextCourse.title}" else "下一节课", color = colors.primary, style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(countdown, color = colors.primary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).pressScale({ datePicker = true })) {
+                        Text("${selectedDate.year} 年 ${selectedDate.monthValue} 月 ${selectedDate.dayOfMonth} 日 ▾",
+                            style = MaterialTheme.typography.labelMedium, color = hero.secondaryInk,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(weekLabel, color = hero.ink,
+                            style = if (dense) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (selectedDate != today) Text("今天", color = hero.ink,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.clip(CircleShape).pressScale({ onSelectDate(today) }).padding(6.dp))
+                    Box(Modifier.clip(CircleShape).background(Color.Black.copy(alpha = .16f))
+                        .pressScale(onRefresh, enabled = !refreshing)
+                        .padding(horizontal = if (dense) 9.dp else 12.dp, vertical = if (dense) 5.dp else 7.dp)) {
+                        Text(if (refreshing) "刷新中" else "↻ 刷新", color = hero.ink,
+                            style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                 }
-                if (!dense || agendaExpanded) Text(nextCourse.title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold, maxLines = if (dense) 1 else 2, overflow = TextOverflow.Ellipsis)
-                val dateText = if (nextCourse.date == today) "" else "%d月%d日".format(nextCourse.date.monthValue, nextCourse.date.dayOfMonth)
-                if (!tinyHero || agendaExpanded) Text(listOf(dateText, timeLabel, nextCourse.sectionLabel, nextCourse.location).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                    maxLines = if (dense && !agendaExpanded) 1 else 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        // Expand in place, still within the same height-limited hero; all courses/exams remain reachable by scrolling.
-        if (agendaExpanded) {
-        HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
-        if (agenda.courses.isEmpty()) {
-            HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
-        } else agenda.courses.filterIndexed { index, _ -> index != shownNextIndex }.forEachIndexed { index, course ->
-            if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
-            HeroCourseTimelineRow(course, false, onOpenTimetable)
-        }
-        if (agenda.exams.isEmpty()) {
-            HeroLine("考试", if (s.hasExamData) "当天无考试" else "暂无考试记录", "", onOpenExam)
-        } else agenda.exams.forEachIndexed { index, exam ->
-            if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
-            val countdown = exam.window()?.start?.takeIf { selectedDate == today && it.isAfter(now) }?.let { Countdown.until(now, it) }.orEmpty()
-            // The selected date is already shown in the calendar. Omit only its exact
-            // repeated date prefix for recognized same-day exams; keep other text intact.
-            val window = exam.window()
-            val displayTime = if (window != null && window.start.toLocalDate() == selectedDate &&
-                (window.end == null || window.end.toLocalDate() == selectedDate)) {
-                exam.time.removePrefix(selectedDate.toString()).trimStart()
-            } else exam.time
-            val info = listOf(displayTime, exam.place, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" }.orEmpty(), countdown)
-                .filter { it.isNotBlank() }.joinToString(" · ")
-            HeroLine("考试", exam.name.ifBlank { "未命名考试" }, info, onOpenExam)
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            HeroStatChip(if (selectedDate == today) "今日" else "所选日", "${agenda.courses.size} 门课", onClick = onOpenTimetable)
-            HeroStatChip("校园网", when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" },
-                valueColor = if (netOnline == false) colors.error else colors.onSurface, onClick = onOpenNetAuth)
-            if (s.syncDays != null && s.syncDays >= 7) HeroStatChip("课表", "${s.syncDays} 天前")
-        }
-        } else if (!dense) {
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).pressScale(onOpenNetAuth),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("校园网 · ${when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" }}",
-                    color = if (netOnline == false) colors.error else colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), maxLines = 1)
-                if (s.syncDays != null && s.syncDays >= 7) Text("课表 ${s.syncDays} 天前", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    repeat(7) { offset ->
+                        val date = monday.plusDays(offset.toLong())
+                        val selected = date == selectedDate
+                        val entry = weekAgendas[offset]
+                        val hasAgenda = entry.courses.isNotEmpty() || entry.exams.isNotEmpty()
+                        val ink = if (selected) hero.selectedInk else hero.ink
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) hero.selected else Color.Transparent)
+                            .selectable(selected = selected, role = Role.Button, onClick = { onSelectDate(date) })
+                            .semantics { contentDescription = "${date.monthValue}月${date.dayOfMonth}日，${entry.courses.size}门课程，${entry.exams.size}场考试" }
+                            .heightIn(min = if (dense) 40.dp else 44.dp)
+                            .padding(vertical = if (dense) 1.dp else 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("一二三四五六日"[offset].toString(), color = ink, style = MaterialTheme.typography.labelSmall)
+                            Text(date.dayOfMonth.toString(), color = ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Box(Modifier.size(3.dp).background(if (hasAgenda) ink else Color.Transparent, CircleShape))
+                        }
+                    }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = .26f))
+                val courseInfo = nextCourse?.let { course ->
+                    val dateText = if (course.date == today) "" else "${course.date.monthValue}月${course.date.dayOfMonth}日"
+                    val times = "%02d:%02d–%02d:%02d".format(course.start.hour, course.start.minute, course.end.hour, course.end.minute)
+                    listOf(dateText, times, course.location).filter { it.isNotBlank() }.joinToString(" · ")
+                }.orEmpty()
+                LegacyHeroInfoRow(if (selectedDate == today) "下一节" else "当日首节",
+                    nextCourse?.title ?: if (s.hasCourseData) "暂无相关课程" else "尚未导入课表", courseInfo,
+                    dense, tight, hero, onOpenTimetable)
+                HorizontalDivider(color = Color.White.copy(alpha = .22f))
+                val examInfo = upcomingExam?.let { exam ->
+                    listOf(exam.item.time, exam.item.place, exam.item.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" }.orEmpty())
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                }.orEmpty()
+                LegacyHeroInfoRow("下一场考试", upcomingExam?.item?.name?.ifBlank { "未命名考试" }
+                    ?: if (s.hasExamData) "近期无已确认考试" else "暂无考试记录", examInfo,
+                    dense, tight, hero, onOpenExam)
+                HorizontalDivider(color = Color.White.copy(alpha = .22f))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).pressScale({ agendaExpanded = !agendaExpanded })
+                    .padding(vertical = if (dense) 2.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val dateTitle = if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程"
+                    Text("$dateTitle  ${agenda.courses.size} 门课", color = hero.ink,
+                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (agendaExpanded) "收起 ▲" else "展开日程 ›", style = MaterialTheme.typography.labelMedium,
+                        color = hero.secondaryInk, maxLines = 1)
+                }
+                if (agendaExpanded) {
+                    if (heroScroll.maxValue in 1 until Int.MAX_VALUE) Text("上下滑动查看完整课程", style = MaterialTheme.typography.labelSmall, color = hero.secondaryInk)
+                    if (agenda.courses.isEmpty()) LegacyHeroInfoRow("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", dense, false, hero, onOpenTimetable)
+                    else agenda.courses.forEach { course ->
+                        HorizontalDivider(color = Color.White.copy(alpha = .16f))
+                        LegacyHeroInfoRow("%02d:%02d".format(course.start.hour, course.start.minute), course.title,
+                            listOf(course.sectionLabel, course.location).filter { it.isNotBlank() }.joinToString(" · "), dense, false, hero, onOpenTimetable)
+                    }
+                }
             }
         }
     }
+}
+
+/** Original compact horizontal information row, no nested mini-card. Tap to see the full destination. */
+@Composable
+private fun LegacyHeroInfoRow(label: String, title: String, detail: String, dense: Boolean, tight: Boolean,
+    hero: LegacyHeroPalette, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).pressScale(onClick)
+        .padding(vertical = if (dense) 2.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(if (LocalDensity.current.fontScale > 1.2f) 84.dp else 72.dp),
+            color = hero.secondaryInk, style = if (dense) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(end = 5.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            val line = if (tight && detail.isNotBlank()) "$title · ${detail.substringBefore(" · ")}" else title
+            Text(line, color = hero.ink, style = if (tight) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotBlank() && !tight) Text(detail, color = hero.secondaryInk,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", color = hero.ink, style = MaterialTheme.typography.titleMedium)
     }
 }
 
