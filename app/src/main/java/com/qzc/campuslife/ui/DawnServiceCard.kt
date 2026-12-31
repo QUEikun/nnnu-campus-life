@@ -117,7 +117,7 @@ internal fun DawnServiceCard(
     }
     Column(
         modifier
-            .heightIn(min = 102.dp)
+            .heightIn(min = 84.dp)
             .onSizeChanged { dimensions = it }
             .then(if (travel > .001f || kotlin.math.abs(tiltX) > .01f || kotlin.math.abs(tiltY) > .01f) {
                 Modifier.graphicsLayer {
@@ -138,8 +138,8 @@ internal fun DawnServiceCard(
                 onClick = { context.feedback(Touch.Tap); onClick() },
                 onLongClick = { context.feedback(Touch.Hold); onLongClick() }
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -160,7 +160,7 @@ internal fun DawnServiceCard(
                 colors.primary,
                 cardTop,
                 dark,
-                Modifier.width(60.dp).height(53.dp).graphicsLayer {
+                Modifier.width(52.dp).height(43.dp).graphicsLayer {
                     translationY = travel * 1.dp.toPx()
                     scaleX = 1f - travel * .025f
                     scaleY = 1f - travel * .025f

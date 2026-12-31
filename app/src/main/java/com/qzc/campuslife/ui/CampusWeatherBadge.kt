@@ -72,11 +72,11 @@ internal fun CampusWeatherBadge(modifier: Modifier = Modifier) {
 
     Text(
         status,
-        modifier = modifier.fillMaxWidth().heightIn(min = 36.dp)
+        modifier = modifier.fillMaxWidth().heightIn(min = 28.dp)
             .clickable(role = Role.Button, onClickLabel = "查看南宁市天气详情") {
                 detailOpen = true
                 if (value == null && !loading) refreshToken++
-            }.padding(vertical = 9.dp),
+            }.padding(vertical = 5.dp),
         style = MaterialTheme.typography.labelMedium,
         color = colors.onSurfaceVariant,
         maxLines = 2,

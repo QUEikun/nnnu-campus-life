@@ -718,7 +718,7 @@ private fun HomeScreen(
         ) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
@@ -733,7 +733,7 @@ private fun HomeScreen(
                             modifier = Modifier.padding(top = 2.dp),
                             maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
-                        CampusWeatherBadge(Modifier.padding(top = 4.dp))
+                        CampusWeatherBadge(Modifier.padding(top = 1.dp))
                     }
                     Avatar(avatarId(profilePrefs), Modifier.size(48.dp).clip(CircleShape)
                         .semantics { contentDescription = "我的，$nickname" }.pressScale({ onOpen("profile") }), nickname)
@@ -779,7 +779,7 @@ private fun HomeScreen(
             }
 
             item {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     quick.chunked(2).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { e ->
@@ -937,6 +937,8 @@ private fun HeroCard(
         (0..6).map { homeDayAgenda(monday.plusDays(it.toLong()), s.courses, s.exams) }
     }
     val nextCourse = if (selectedDate == today) nextHomeCourse(s.courses, now) else null
+    val shownNextIndex = if (nextCourse != null) agenda.courses.indexOf(nextCourse) else -1
+    val todayRemaining = if (selectedDate == today && agenda.courses.isNotEmpty()) agenda.courses.count { it.date.atTime(it.start).isAfter(now) } else null
     val colors = MaterialTheme.colorScheme
     var datePicker by rememberSaveable { mutableStateOf(false) }
     if (datePicker) {
@@ -957,7 +959,7 @@ private fun HeroCard(
     }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Column(Modifier.fillMaxWidth().officialHeroSurface().padding(horizontal = 15.dp, vertical = 12.dp),
+    Column(Modifier.fillMaxWidth().officialHeroSurface().padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).pressScale({ datePicker = true })) {
@@ -1002,7 +1004,7 @@ private fun HeroCard(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(colors.primary.copy(alpha = .09f))
                     .border(1.dp, colors.primary.copy(alpha = .14f), RoundedCornerShape(14.dp))
-                    .pressScale(onOpenTimetable).padding(horizontal = 12.dp, vertical = 7.dp),
+                    .pressScale(onOpenTimetable).padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1013,7 +1015,7 @@ private fun HeroCard(
                 Text(nextCourse.title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val dateText = if (nextCourse.date == today) "" else "%d月%d日".format(nextCourse.date.monthValue, nextCourse.date.dayOfMonth)
-                Text(listOf(dateText, timeLabel, nextCourse.location).filter { it.isNotBlank() }.joinToString(" · "),
+                Text(listOf(dateText, timeLabel, nextCourse.sectionLabel, nextCourse.location).filter { it.isNotBlank() }.joinToString(" · "),
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -1021,16 +1023,15 @@ private fun HeroCard(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(if (selectedDate == today) "今日日程" else "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日日程",
                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试",
+            Text("${agenda.courses.size} 门课 · ${agenda.exams.size} 场考试${todayRemaining?.let { " · 待上 $it 节" }.orEmpty()}",
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
         }
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
         if (agenda.courses.isEmpty()) {
             HeroLine("课程", if (s.hasCourseData) "当天没有课程" else "尚未导入课表", "", onOpenTimetable)
-        } else agenda.courses.forEachIndexed { index, course ->
+        } else agenda.courses.filterIndexed { index, _ -> index != shownNextIndex }.forEachIndexed { index, course ->
             if (index > 0) HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
-            val isNext = nextCourse?.let { it.date == course.date && it.start == course.start && it.title == course.title } ?: false
-            HeroCourseTimelineRow(course, isNext, onOpenTimetable)
+            HeroCourseTimelineRow(course, false, onOpenTimetable)
         }
         if (agenda.exams.isEmpty()) {
             HeroLine("考试", if (s.hasExamData) "当天无考试" else "暂无考试记录", "", onOpenExam)
@@ -1053,11 +1054,6 @@ private fun HeroCard(
             HeroStatChip("校园网", when (netOnline) { true -> "已认证"; false -> "未认证"; null -> "点击认证" },
                 valueColor = if (netOnline == false) colors.error else colors.onSurface, onClick = onOpenNetAuth)
             if (s.syncDays != null && s.syncDays >= 7) HeroStatChip("课表", "${s.syncDays} 天前")
-        }
-        if (selectedDate == today && agenda.courses.isNotEmpty()) {
-            val remaining = agenda.courses.count { it.date.atTime(it.start).isAfter(now) }
-            Text(if (remaining == 0) "今天的课程均已开始" else "今天还有 %d 节课未开始".format(remaining),
-                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
     }
