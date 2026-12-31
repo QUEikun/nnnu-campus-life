@@ -279,32 +279,56 @@ internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, all
     }
 }
 
+private fun courseFromRow(item: JSONObject): EduCourse? {
+    val title = item.optString("t").trim()
+    val weeks = EduStore.parseWeeks(item.optString("wt"))
+    val day = item.optInt("d", 0)
+    val section = item.optString("s").trim()
+    val bounds = Regex("第(\\d+)(?:-(\\d+))?节").matchEntire(section) ?: return null
+    val first = bounds.groupValues[1].toIntOrNull() ?: return null
+    val last = bounds.groupValues[2].toIntOrNull() ?: first
+    if (title.isBlank() || day !in 1..7 || weeks.isEmpty() || first !in 1..13 || last !in first..13) return null
+    return EduCourse(title, item.optString("p").trim(), day, section, weeks)
+}
+
 internal fun parseEduCourses(payload: JSONObject): List<EduCourse> {
     val items = payload.optJSONArray("items") ?: JSONArray()
     return (0 until items.length()).mapNotNull { i ->
-        val item = items.optJSONObject(i) ?: return@mapNotNull null
-        val title = item.optString("t").trim()
-        val weeks = EduStore.parseWeeks(item.optString("wt"))
-        val day = item.optInt("d", 0)
-        val section = item.optString("s").trim()
-        if (title.isBlank() || day !in 1..7 || weeks.isEmpty() ||
-            !section.matches(Regex("第\\d+(?:-\\d+)?节"))) return@mapNotNull null
-        EduCourse(title, item.optString("p").trim(), day, section, weeks)
+        items.optJSONObject(i)?.let(::courseFromRow)
     }.distinct()
 }
 
 internal fun parseCourseCapture(payload: JSONObject, start: LocalDate, now: LocalDate = LocalDate.now()): CourseCapture {
     val courses = parseEduCourses(payload)
-    val total = payload.optJSONArray("items")?.length() ?: 0
     require(courses.isNotEmpty()) { "没有读到有效课程，原课表已保留" }
-    val missing = (payload.optJSONObject("stat")?.optInt("skipped") ?: 0).coerceAtLeast(0) +
-        (total - courses.size).coerceAtLeast(0)
+    val stat = payload.optJSONObject("stat")
+    val issues = CourseCaptureIssue.decode(stat?.optJSONArray("issues")?.toString()).toMutableList()
+    val skipped = maxOf(stat?.optInt("skipped") ?: 0, issues.size)
+    val items = payload.optJSONArray("items") ?: JSONArray()
+    var invalid = 0
+    for (i in 0 until items.length()) {
+        val row = items.optJSONObject(i)
+        if (row != null && courseFromRow(row) != null) continue
+        invalid++
+        val reason = when {
+            row == null -> "课程记录格式异常"
+            row.optString("t").isBlank() -> "缺少可识别课程名称"
+            row.optInt("d", 0) !in 1..7 -> "缺少有效星期"
+            EduStore.parseWeeks(row.optString("wt")).isEmpty() -> "缺少可识别周次"
+            else -> "节次格式异常"
+        }
+        issues += CourseCaptureIssue.fromJson((row ?: JSONObject()).let {
+            JSONObject().put("t", it.optString("t")).put("d", it.optInt("d", 0))
+                .put("s", it.optString("s")).put("wt", it.optString("wt")).put("reason", reason)
+        })
+    }
+    val missing = skipped + invalid
     val matches = eduTermMatches(payload.optString("term"), start)
     require(matches != false) { "教务返回的学期与当前学期不一致，原课表已保留" }
     if (matches == null) require(start <= now && now < start.plusWeeks(26)) {
         "教务未提供可确认的学期，原课表已保留"
     }
-    return CourseCapture(courses, missing)
+    return CourseCapture(courses, missing, issues)
 }
 
 internal fun parseEduExams(payload: JSONObject): List<ExamItem> {
@@ -425,10 +449,11 @@ suspend fun refreshTimetableInBackground(ctx: Context, supplement: Boolean = fal
     val capture = if (supplement && first.missing > 0) {
         try {
             val second = parseCourseCapture(readEduInBackground(ctx, EduReadKind.COURSES, alternateCoursePath = true), snapshot.second)
-            if (second.missing == 0) second else CourseCapture(
-                mergeCapturedCourses(first.courses, second.courses, true),
-                minOf(first.missing, second.missing)
-            )
+            if (second.missing == 0) second else {
+                // List only the omissions from the most complete source; keep its count and list together.
+                val best = if (second.missing < first.missing) second else first
+                best.copy(courses = mergeCapturedCourses(first.courses, second.courses, true))
+            }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
           catch (_: Exception) { first }
     } else first

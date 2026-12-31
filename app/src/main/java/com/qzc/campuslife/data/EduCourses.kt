@@ -53,7 +53,23 @@ data class EduCourse(
 }
 
 /** One official result, including truthful count of unrecognized cells. */
-internal data class CourseCapture(val courses: List<EduCourse>, val missing: Int)
+internal data class CourseCaptureIssue(val title: String, val day: Int, val section: String,
+    val weeks: String, val reason: String) {
+    fun toJson() = JSONObject().put("t", title).put("d", day).put("s", section)
+        .put("wt", weeks).put("reason", reason)
+    companion object {
+        fun fromJson(o: JSONObject) = CourseCaptureIssue(o.optString("t").take(160),
+            o.optInt("d", 0).takeIf { it in 1..7 } ?: 0, o.optString("s").take(100),
+            o.optString("wt").take(100), o.optString("reason").take(100).ifBlank { "课程字段未完整识别" })
+        fun decode(raw: String?): List<CourseCaptureIssue> = runCatching {
+            val a = JSONArray(raw ?: "[]")
+            (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::fromJson) }
+        }.getOrDefault(emptyList())
+    }
+}
+
+internal data class CourseCapture(val courses: List<EduCourse>, val missing: Int,
+    val issues: List<CourseCaptureIssue> = emptyList())
 
 /** Merge by actual weekly occurrence; newly read data wins over matching cached official data.
  * Manual rows are kept independently so a future refresh or deletion never destroys them. */
@@ -76,6 +92,7 @@ object EduStore {
     private const val KEY = "edu_json"
     private const val KEY_UPDATED = "edu_updated_at"
     private const val KEY_MISSING = "edu_capture_missing"
+    private const val KEY_ISSUES = "edu_capture_issues"
 
     fun save(ctx: Context, courses: List<EduCourse>) = synchronized(SemesterStore) {
         // Explicit file imports replace official rows, but never erase manually entered classes.
@@ -85,24 +102,28 @@ object EduStore {
     internal fun saveCapture(ctx: Context, capture: CourseCapture): List<EduCourse> = synchronized(SemesterStore) {
         require(capture.courses.isNotEmpty() && capture.missing >= 0)
         val combined = mergeCapturedCourses(load(ctx), capture.courses, capture.missing > 0)
-        saveRows(ctx, combined, capture.missing)
+        saveRows(ctx, combined, capture.missing, capture.issues)
         combined
     }
 
     fun saveManual(ctx: Context, course: EduCourse, previous: EduCourse? = null) = synchronized(SemesterStore) {
         require(course.manual && course.title.isNotBlank() && course.day in 1..7 && course.weeks.isNotEmpty())
         val rows = load(ctx).filterNot { previous != null && it == previous && it.manual }
-        saveRows(ctx, (rows + course).distinct(), captureMissing(ctx))
+        saveRows(ctx, (rows + course).distinct(), captureMissing(ctx), captureIssues(ctx))
     }
 
     fun removeManual(ctx: Context, course: EduCourse) = synchronized(SemesterStore) {
         require(course.manual)
-        saveRows(ctx, load(ctx).filterNot { it == course && it.manual }, captureMissing(ctx))
+        saveRows(ctx, load(ctx).filterNot { it == course && it.manual }, captureMissing(ctx), captureIssues(ctx))
     }
 
     fun captureMissing(ctx: Context): Int = IcsStore.prefs(ctx).getInt(KEY_MISSING, -1)
 
-    private fun saveRows(ctx: Context, courses: List<EduCourse>, missing: Int) {
+    internal fun captureIssues(ctx: Context): List<CourseCaptureIssue> =
+        CourseCaptureIssue.decode(IcsStore.prefs(ctx).getString(KEY_ISSUES, null))
+
+    private fun saveRows(ctx: Context, courses: List<EduCourse>, missing: Int,
+                         issues: List<CourseCaptureIssue> = emptyList()) {
         val arr = JSONArray()
         courses.forEach { c ->
             arr.put(
@@ -116,7 +137,8 @@ object EduStore {
                 }
             )
         }
-        SemesterStore.replaceImport(ctx, edu = arr.toString(), eduMissing = missing)
+        SemesterStore.replaceImport(ctx, edu = arr.toString(), eduMissing = missing,
+            eduIssues = if (issues.isEmpty()) null else JSONArray(issues.map { it.toJson() }).toString())
     }
 
     /** 上次导入/抓取课表的时间（毫秒），从未导入为 0 */

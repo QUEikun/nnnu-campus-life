@@ -118,6 +118,19 @@ class EduWebReaderTest {
         assertEquals(listOf(1,2,3),result.courses.single().weeks)
     }
 
+    @Test fun partialCaptureIncludesSpecificIssueAndInvalidRowWithoutCountingDuplicates() {
+        val payload = JSONObject("""{"term":"2026-2027-1","stat":{"skipped":1,"issues":[{"t":"模拟英语","d":2,"s":"第3-4节","reason":"缺少可识别周次"}]},"items":[{"t":"数学","d":1,"s":"第1-2节","wt":"1-3"},{"t":"数学","d":1,"s":"第1-2节","wt":"1-3"},{"t":"体育","d":5,"s":"第99节","wt":"1"}]}""")
+        val result = parseCourseCapture(payload, LocalDate.parse("2026-09-07"), LocalDate.parse("2026-12-31"))
+        assertEquals(1, result.courses.size)
+        assertEquals(2, result.missing)
+        assertEquals(listOf("模拟英语", "体育"), result.issues.map { it.title })
+        assertEquals(2, result.issues.first().day)
+        assertEquals("第3-4节", result.issues.first().section)
+        assertEquals("缺少可识别周次", result.issues.first().reason)
+        assertEquals("节次格式异常", result.issues.last().reason)
+        assertEquals(result.issues, CourseCaptureIssue.decode(org.json.JSONArray(result.issues.map { it.toJson() }).toString()))
+    }
+
     @Test fun partialCaptureNeverCrossesSemester() {
         val payload = JSONObject("""{"term":"2026-2027-2","stat":{"skipped":1},"items":[{"t":"模拟课程","d":1,"s":"第1节","wt":"1"}]}""")
         assertThrows(IllegalArgumentException::class.java) {

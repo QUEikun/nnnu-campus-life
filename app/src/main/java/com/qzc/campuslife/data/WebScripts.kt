@@ -6,7 +6,7 @@ object WebScripts {
 (function(){
   var BLOCKS=[[1,2],[3,4],[5],[6,7],[8,9],[10,11,12],[13]];
   var ORD={1:[1,2],2:[3,4],3:[5],4:[6,7],5:[8,9],6:[10,11,12],7:[13]};
-  var stat={cells:0,parsed:0,skipped:0,missingWeek:0,missingSection:0};
+  var stat={cells:0,parsed:0,skipped:0,missingWeek:0,missingSection:0,issues:[]};
 
   function pairs(mn,mx){
     var out=[];
@@ -76,6 +76,14 @@ object WebScripts {
     return ((cell.innerText||'')+' '+parts.join(' ')).replace(/\s+/g,' ');
   }
 
+  function reportIssue(name,day,rowMin,rowMax,reason,wt){
+    var labels=pairs(rowMin,rowMax);
+    stat.skipped++;
+    if(reason==='缺少可识别周次')stat.missingWeek++;
+    if(reason==='缺少可识别节次')stat.missingSection++;
+    stat.issues.push({t:(name||'').trim().slice(0,160),d:day,s:labels.join(' / '),wt:(wt||'').slice(0,100),reason:reason});
+  }
+
   /** 详情驱动：一门课一条，按大节拆成多个格子 */
   function parseDetailCell(txt, day, rowMin, rowMax, out){
     var lines=linesOf(txt), hit=0;
@@ -94,7 +102,7 @@ object WebScripts {
         if(name.charAt(0)==='(' && j-1>=0) name=lines[j-1]+name;
         break;
       }
-      if(!name) continue;
+      if(!name){reportIssue('',day,rowMin,rowMax,'缺少可识别课程名称',wt);hit++;continue;}
       var place='';
       for(var k=i+1;k<Math.min(i+5,lines.length);k++){
         if(lines[k].indexOf('【')>=0){
@@ -109,7 +117,7 @@ object WebScripts {
         }
       }
       var labels=pairs(Math.min.apply(null,ns), Math.max.apply(null,ns));
-      if(!labels.length) labels=['第'+Math.min.apply(null,ns)+'节'];
+      if(!labels.length){reportIssue(name,day,rowMin,rowMax,'缺少可识别节次',wt);hit++;continue;}
       stat.cells++;
       hit++;
       labels.forEach(function(sec){
@@ -130,7 +138,7 @@ object WebScripts {
       if(isSummary(name)) return;
       var wt='';
       for(var i=0;i<lines.length;i++){ wt=weekOf(lines[i]); if(wt) break; }
-      if(!wt){ stat.skipped++; stat.missingWeek++; return; }
+      if(!wt){ reportIssue(name,day,rowMin,rowMax,'缺少可识别周次',''); return; }
       var place='';
       for(var k=lines.length-1;k>=1;k--){
         if(weekOf(lines[k])) continue;
@@ -138,7 +146,7 @@ object WebScripts {
       }
       if(!place) place=lines[lines.length-1];
       var labels=pairs(rowMin,rowMax);
-      if(!labels.length) { stat.skipped++; stat.missingSection++; return; }
+      if(!labels.length) { reportIssue(name,day,rowMin,rowMax,'缺少可识别节次',wt); return; }
       stat.cells++;
       labels.forEach(function(sec){
         out.push({t:name,p:place.trim(),d:day,s:sec,wt:wt});
@@ -148,7 +156,7 @@ object WebScripts {
   }
 
   function parseTable(root){
-    stat={cells:0,parsed:0,skipped:0,missingWeek:0,missingSection:0};
+    stat={cells:0,parsed:0,skipped:0,missingWeek:0,missingSection:0,issues:[]};
     var tables=[].slice.call(root.querySelectorAll('table'));
     var best=null,score=-1;
     tables.forEach(function(t){
@@ -201,12 +209,15 @@ object WebScripts {
         var c4=parseInt(key,10), g4=line3[c4];
         if(!g4||!g4.first) continue;
         var body=cellText(g4.cell);
-        if(body.replace(/\s/g,'').length<2) continue;
+        if(!body.trim()) continue;
         // Footnotes spanning several weekdays aren't course cells.
         if((g4.cell.colSpan||1)>1 && !rowMin && /^(备注|说明|注[:：]|课程说明|课表说明|统计|制表|打印)/.test(body.trim()))continue;
-        if(parseDetailCell(body, dayCol[key], rowMin, rowMax, out)===0){
-          parseSummaryCell(body, dayCol[key], rowMin, rowMax, out);
-        }
+        // Keep separately delimited courses independently diagnosable even in a mixed cell.
+        norm(body).split(/-{3,}/).forEach(function(chunk){
+          if(parseDetailCell(chunk, dayCol[key], rowMin, rowMax, out)===0){
+            parseSummaryCell(chunk, dayCol[key], rowMin, rowMax, out);
+          }
+        });
       }
     }
 

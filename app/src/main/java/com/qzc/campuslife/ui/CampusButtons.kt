@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 
 /** Material buttons keep their native focus, disabled state, ripple and accessibility,
  * while sharing theme glass and the same short key-travel animation.
@@ -45,11 +46,11 @@ internal fun CampusOutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    shape: Shape = MaterialTheme.shapes.medium,
     content: @Composable RowScope.() -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val useGlass = LocalGlobalGlassEnabled.current && enabled
-    val shape = MaterialTheme.shapes.medium
     val travel = modifier.keyTravel(interaction, enabled)
     val material = if (useGlass) travel.globalGlassMaterial(shape) else travel
     if (useGlass) {

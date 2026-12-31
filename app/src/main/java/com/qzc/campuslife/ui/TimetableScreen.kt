@@ -75,6 +75,7 @@ import com.qzc.campuslife.data.Bell
 import com.qzc.campuslife.data.CalendarExport
 import com.qzc.campuslife.data.DataHooks
 import com.qzc.campuslife.data.EduFileParser
+import com.qzc.campuslife.data.CourseCaptureIssue
 import com.qzc.campuslife.data.EduCourse
 import com.qzc.campuslife.data.refreshTimetableInBackground
 import com.qzc.campuslife.data.EduStore
@@ -120,6 +121,8 @@ fun TimetableScreen(
     var refreshing by remember { mutableStateOf(false) }
     var supplementing by remember { mutableStateOf(false) }
     var captureMissing by remember { mutableIntStateOf(EduStore.captureMissing(ctx)) }
+    var captureIssues by remember { mutableStateOf(EduStore.captureIssues(ctx)) }
+    var showCaptureIssues by remember { mutableStateOf(false) }
     var manualEditorOpen by remember { mutableStateOf(false) }
     var manualManagerOpen by remember { mutableStateOf(false) }
     var editingManual by remember { mutableStateOf<EduCourse?>(null) }
@@ -159,6 +162,7 @@ fun TimetableScreen(
         occurrences = buildAll(semesterStart)
         semesterList = runCatching { SemesterStore.entries(ctx) }.getOrNull()
         captureMissing = EduStore.captureMissing(ctx)
+        captureIssues = EduStore.captureIssues(ctx)
         if (resetWeek) week = currentWeekOf(semesterStart)
         DataHooks.afterTimetableChanged(ctx)
     }
@@ -330,9 +334,14 @@ fun TimetableScreen(
             }
 
             if (captureMissing > 0) {
-                Text("已保留识别及原有课程 · 网页仍有 ${captureMissing} 处待补",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("网页仍有 ${captureMissing} 处待补 · 原课表已保留",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showCaptureIssues = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Text("查看漏抓")
+                    }
+                }
             }
 
             AnimatedVisibility(
@@ -397,6 +406,9 @@ fun TimetableScreen(
         }
     }
 
+    if (showCaptureIssues) {
+        CaptureIssuesDialog(captureMissing, captureIssues, onDismiss = { showCaptureIssues = false })
+    }
     if (manualEditorOpen) {
         ManualCourseEditor(editingManual, initialManualDay, initialManualSection, week,
             onDismiss = { manualEditorOpen = false },
@@ -484,6 +496,29 @@ fun TimetableScreen(
             }
         )
     }
+}
+
+@Composable
+private fun CaptureIssuesDialog(missing: Int, issues: List<CourseCaptureIssue>, onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text("漏抓课程明细 · $missing 处") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("以下是最近一次最完整的网页读取中未能识别的项目，实际课程请以教务网页为准。",
+                    style = MaterialTheme.typography.bodySmall)
+                issues.forEachIndexed { index, issue ->
+                    Text("${index + 1}. ${issue.title.ifBlank { "课程名未识别" }}", fontWeight = FontWeight.SemiBold)
+                    Text(listOf(dayNames.getOrNull(issue.day - 1) ?: "星期未知",
+                        issue.section.ifBlank { "节次未知" }, issue.weeks.takeIf { it.isNotBlank() }?.let { "周次 $it" } ?: "周次未知").joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall)
+                    Text(issue.reason, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    HorizontalDivider()
+                }
+                val unknown = (missing - issues.size).coerceAtLeast(0)
+                if (unknown > 0) Text("还有 $unknown 处未保存明细，请重新刷新或补抓课表。", style = MaterialTheme.typography.bodySmall)
+            }
+        }, confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } })
 }
 
 @Composable
@@ -718,6 +753,7 @@ private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
         OutlinedButton(
             onClick = { onWeekChange(if (current == 1) 25 else current - 1) },
             modifier = Modifier.width(88.dp).height(52.dp),
+            shape = RoundedCornerShape(percent = 50),
             contentPadding = PaddingValues(horizontal = 6.dp)
         ) { Text("上一周", fontSize = 14.sp, maxLines = 1) }
         OutlinedButton(
@@ -739,6 +775,7 @@ private fun WeekRail(current: Int, onWeekChange: (Int) -> Unit) {
         OutlinedButton(
             onClick = { onWeekChange(if (current == 25) 1 else current + 1) },
             modifier = Modifier.width(88.dp).height(52.dp),
+            shape = RoundedCornerShape(percent = 50),
             contentPadding = PaddingValues(horizontal = 6.dp)
         ) { Text("下一周", fontSize = 14.sp, maxLines = 1) }
     }

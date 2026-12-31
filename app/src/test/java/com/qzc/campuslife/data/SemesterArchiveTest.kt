@@ -68,9 +68,11 @@ class SemesterArchiveTest {
     @org.junit.Test fun partialStatusTravelsWithSemesterSnapshot() {
         val start = java.time.LocalDate.parse("2026-09-07")
         val initial = SemesterArchive.initial(start)
-        val live = TimetableSnapshot(start, edu = "[]", eduCaptureMissing = 4)
+        val details = org.json.JSONArray(listOf(CourseCaptureIssue("模拟课程", 2, "第3-4节", "", "缺少可识别周次").toJson())).toString()
+        val live = TimetableSnapshot(start, edu = "[]", eduCaptureMissing = 4, eduCaptureIssues = details)
         val backed = initial.backupBeforeReplacement(live, "测试", "backup")
         val restored = SemesterArchive.decode(backed.encode())
         org.junit.Assert.assertEquals(4, restored.entries.single { it.id == "backup" }.snapshot?.eduCaptureMissing)
+        org.junit.Assert.assertEquals(details, restored.entries.single { it.id == "backup" }.snapshot?.eduCaptureIssues)
     }
 }
