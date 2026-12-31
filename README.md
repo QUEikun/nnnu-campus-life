@@ -8,7 +8,7 @@
 
 ## 直接装 APK（不动源码）
 
-[下载安装 v0.74 新年优化版](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.74) · [历史版本 v0.69](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.69) · [历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
+[下载安装 v0.84 最新版](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.84) · [历史版本 v0.74](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.74) · [历史版本 v0.69](https://github.com/QUEikun/nnnu-campus-life/releases/tag/v0.69) · [历史版本归档](https://github.com/QUEikun/nnnu-campus-life/releases/tag/archive-v0.62)
 
 Android 8.0 及以上。开发人员为 **人智院数据qzc**。
 
@@ -30,6 +30,14 @@ gradle assembleRelease --console=plain
 ```
 
 环境：AGP 8.7.3 / Kotlin 2.0.21 / Gradle 8.9 / compileSdk 35 / minSdk 26 / targetSdk 35。
+
+## v0.84（新年主题与课表完善版）
+
+- 新年红置顶；新增樱雾粉、海盐青、晨曦橙、墨岩灰，共 11 套主题，适配深浅色模式；保持已选主题及独立玻璃开关。
+- 课表新增「查看漏抓」明细，列出识别到的课程、星期、节次、周次和缺失原因；明细随当前学期缓存和备份保存，未知字段明确提示。
+- 上一周、下一周切换按钮为胶囊形，继续支持原地刷新、补抓、手动补课及缓存合并。
+- Debug / Release 各 64 项单测通过，Release Lint 与原签名核验通过；真机 v0.82 → v0.84 无损覆盖成功。校内真实课表完整性和考试同步仍需验证。
+- 历史测试包仅用于开发归档，旧版含已知问题；日常使用建议只安装最新正式版本。
 
 ## v0.82（部分课表保存和手动补录，开发验证版）
 
