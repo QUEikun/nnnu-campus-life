@@ -65,6 +65,13 @@ class EduWebReaderTest {
         assertFalse(isEduIdentityLogin("https://evil.example/login"))
     }
 
+    @Test fun backgroundRefreshUsesOfficialQueryEndpoint() {
+        assertEquals("/jsxsd/xskb/xskb_list.do", eduQueryPath(EduReadKind.COURSES))
+        assertEquals("/jsxsd/xsks/xsksap_query", eduQueryPath(EduReadKind.EXAMS))
+        assertTrue(eduQueryPath(EduReadKind.COURSES).startsWith("/jsxsd/"))
+        assertTrue(eduQueryPath(EduReadKind.EXAMS).startsWith("/jsxsd/"))
+    }
+
     @Test fun fallbackOnlyForInitialFailedEntryAndOnlyOnce() {
         assertTrue(canTryEduFallback(EDU_OFFICIAL_URL, EDU_OFFICIAL_URL, false))
         assertTrue(canTryEduFallback(EDU_OFFICIAL_SSO_URL, EDU_OFFICIAL_SSO_URL, false))

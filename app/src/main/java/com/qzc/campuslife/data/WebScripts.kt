@@ -6,7 +6,7 @@ object WebScripts {
 (function(){
   var BLOCKS=[[1,2],[3,4],[5],[6,7],[8,9],[10,11,12],[13]];
   var ORD={1:[1,2],2:[3,4],3:[5],4:[6,7],5:[8,9],6:[10,11,12],7:[13]};
-  var stat={cells:0,parsed:0,skipped:0,samples:[]};
+  var stat={cells:0,parsed:0,skipped:0};
 
   function pairs(mn,mx){
     var out=[];
@@ -58,6 +58,11 @@ object WebScripts {
     if(m2 && ORD[parseInt(m2[1],10)]){
       var o=ORD[parseInt(m2[1],10)];
       return [o[0], o[o.length-1]];
+    }
+    var m3=lab.match(/^(?:第)?(\d{1,2})(?:[-－~至](\d{1,2}))?节$/);
+    if(m3){
+      var lo=parseInt(m3[1],10), hi=parseInt(m3[2]||m3[1],10);
+      if(lo>=1 && hi>=lo && hi<=13)return [lo,hi];
     }
     return [0,0];
   }
@@ -119,7 +124,7 @@ object WebScripts {
       if(isSummary(name)) return;
       var wt='';
       for(var i=0;i<lines.length;i++){ wt=weekOf(lines[i]); if(wt) break; }
-      if(!wt){ stat.skipped++; if(stat.samples.length<6) stat.samples.push((name+' | '+lines.join(' / ')).slice(0,140)); return; }
+      if(!wt){ stat.skipped++; return; }
       var place='';
       for(var k=lines.length-1;k>=1;k--){
         if(weekOf(lines[k])) continue;
@@ -137,13 +142,13 @@ object WebScripts {
   }
 
   function parseTable(root){
-    stat={cells:0,parsed:0,skipped:0,samples:[]};
+    stat={cells:0,parsed:0,skipped:0};
     var tables=[].slice.call(root.querySelectorAll('table'));
     var best=null,score=-1;
     tables.forEach(function(t){
       var txt=t.innerText||t.textContent||'';
-      if(txt.indexOf('星期')<0) return;
-      var s=t.querySelectorAll('td').length+(txt.match(/星期/g)||[]).length*20;
+      if(!/(?:星期|周)[一二三四五六日天]/.test(txt.replace(/\s/g,''))) return;
+      var s=t.querySelectorAll('td').length+(txt.match(/星期|周[一二三四五六日天]/g)||[]).length*20;
       if(s>score){score=s;best=t;}
     });
     if(!best) return null;
@@ -170,11 +175,12 @@ object WebScripts {
         var g=line[c2];
         if(!g||!g.first) continue;
         var t0=(g.cell.innerText||g.cell.textContent||'').replace(/\s/g,'');
-        var m=t0.match(/星期([一二三四五六日天])/);
+        var m=t0.match(/^(?:星期|周)([一二三四五六日天])(?:[（(]?\d{1,2}[-/.月]\d{1,2}日?[）)]?)?$/);
         if(m){dayCol[c2]=dayMap[m[1]];dayHeaderEnd=Math.max(dayHeaderEnd,r2+1);}
       }
     }
 
+    if(Object.keys(dayCol).length<5) return null;
     var out=[];
     for(var r3=dayHeaderEnd;r3<grid.length;r3++){
       var line3=grid[r3]||[], rowMin=0, rowMax=0;
@@ -218,41 +224,69 @@ object WebScripts {
     return m ? m[1] : '';
   }
   function isLogin(doc){
-    return !!doc.querySelector('#loginForm,#userAccount,#userPassword,input[type=password]');
+    return !!doc.querySelector('#loginForm,#userAccount,#userPassword') ||
+      (!!doc.querySelector('input[type=password]') && !!doc.querySelector('input[name=username],#username'));
   }
   function done(items,term){
-    if(items && items.length){
-      campusBridge.post(JSON.stringify({type:'grabbed', items:items, stat:stat,term:term||''}));
-    }else{
-      campusBridge.post(JSON.stringify({type:'unparsed'}));
-    }
+    campusBridge.post(JSON.stringify({type:'grabbed',items:items,stat:stat,term:term||''}));
   }
-
-  try{
-    fetch('/jsxsd/xskb/xskb_list.do',{credentials:'include'})
+  function scanCurrent(root,depth){
+    if(!root || depth>4)return null;
+    try{
+      if(root.location && root.location.origin!==location.origin)return null;
+      if(!isLogin(root)){
+        var items=parseTable(root);
+        if(items && items.length && stat.skipped===0)return {items:items,term:termOf(root)};
+      }
+      var frames=root.querySelectorAll('frame,iframe');
+      for(var j=0;j<frames.length;j++){
+        try{
+          var hit=scanCurrent(frames[j].contentDocument,depth+1);
+          if(hit)return hit;
+        }catch(e){}
+      }
+    }catch(e){}
+    return null;
+  }
+  function decode(r){
+    return r.arrayBuffer().then(function(buf){
+      var ct=r.headers.get('content-type')||'';
+      var cs=(ct.match(/charset\s*=\s*["']?([\w-]+)/i)||[])[1];
+      var first=new TextDecoder('utf-8').decode(buf);
+      if(!cs)cs=(first.slice(0,4096).match(/charset\s*=\s*["']?([\w-]+)/i)||[])[1];
+      if(cs && !/^utf-?8$/i.test(cs)){
+        try{return new TextDecoder(cs).decode(buf);}catch(e){}
+      }
+      return first;
+    });
+  }
+  var visible=scanCurrent(document,0);
+  if(visible){done(visible.items,visible.term);return;}
+  var steps=['/jsxsd/xskb/xskb_list.do','/jsxsd/xskb/xskb_list'];
+  var sawLogin=false, sawResponse=false, partial=false;
+  function next(){
+    if(!steps.length){
+      var again=scanCurrent(document,0);
+      if(again){done(again.items,again.term);return;}
+      campusBridge.post(JSON.stringify({type:partial?'partial':sawResponse?'unparsed':sawLogin?'login':'network'}));
+      return;
+    }
+    fetch(steps.shift(),{credentials:'include',cache:'no-store'})
       .then(function(r){
-        if(!r.ok) throw Error('http');
-        if(new URL(r.url).origin!==location.origin) throw Error('origin');
-        return r.text();
+        if(!r.ok || new URL(r.url).origin!==location.origin)throw Error('network');
+        return decode(r);
       })
       .then(function(t){
         var doc=new DOMParser().parseFromString(t,'text/html');
-        if(isLogin(doc)){
-          campusBridge.post(JSON.stringify({type:'login', filled:false}));
-          return;
-        }
+        if(isLogin(doc)){sawLogin=true;next();return;}
+        sawResponse=true;
         var items=parseTable(doc);
-        if(items && items.length){ done(items,termOf(doc)); return; }
-        done(parseTable(document),termOf(document));
-      })
-      .catch(function(){
-        var items=parseTable(document);
-        if(items && items.length){done(items,termOf(document));}
-        else campusBridge.post(JSON.stringify({type:'network'}));
-      });
-  }catch(e){
-    done(parseTable(document),termOf(document));
+        if(items&&items.length&&stat.skipped===0){done(items,termOf(doc));return;}
+        if(items&&items.length)partial=true;
+        next();
+      }).catch(function(){next();});
   }
+  next();
 })()
 """
     const val GRAB_EXAM_JS = """
@@ -311,17 +345,26 @@ object WebScripts {
     }
     return out;
   }
-  function scanFrames(){
+  function scanFrames(root,depth){
     var r=[];
-    try{ r=r.concat(parseTables(document,/\/xsksap_list/.test(location.pathname) && !!termOf(document))); }catch(e){}
-    var fs=[];
-    try{ fs=[].slice.call(document.querySelectorAll('iframe,frame')); }catch(e){}
-    for(var i=0;i<fs.length;i++){
-      try{
-        var doc=fs[i].contentDocument;
-        if(doc) r=r.concat(parseTables(doc,false));
-      }catch(e){}
-    }
+    root=root||document; depth=depth||0;
+    if(depth>4)return r;
+    try{
+      if(root.location&&root.location.origin!==location.origin)return r;
+      var path=root.location?root.location.pathname:'';
+      r=parseTables(root,/\/xsksap_list/.test(path)&&!!termOf(root));
+      if(r.length)return r;
+      var fs=root.querySelectorAll('iframe,frame');
+      for(var i=0;i<fs.length;i++){
+        try{
+          var doc=fs[i].contentDocument;
+          if(doc){
+            var hit=scanFrames(doc,depth+1);
+            if(hit.length)return hit;
+          }
+        }catch(e){}
+      }
+    }catch(e){}
     return r;
   }
   function finish(items){
@@ -334,11 +377,13 @@ object WebScripts {
     }
   }
   function isLogin(t){
-    return !!new DOMParser().parseFromString(t,'text/html').querySelector('#loginForm,#userAccount,#userPassword,input[type=password]');
+    var doc=new DOMParser().parseFromString(t,'text/html');
+    return !!doc.querySelector('#loginForm,#userAccount,#userPassword') ||
+      (!!doc.querySelector('input[type=password]') && !!doc.querySelector('input[name=username],#username'));
   }
   function termOf(doc){
     try{
-      var el=doc.querySelector('#xnxqid');
+      var el=doc.querySelector('#xnxqid,select[name=xnxqid],input[name=xnxqid],#xnxq,select[name=xnxq]');
       if(!el) return '';
       if(el.tagName==='SELECT'){
         var op=el.options[el.selectedIndex];
@@ -351,39 +396,73 @@ object WebScripts {
   var now=scanFrames();
   if(now && now.length){ finish(now); return; }
 
-  function get(u){
-    return fetch(u,{credentials:'include'}).then(function(r){ if(!r.ok || new URL(r.url).origin!==location.origin) throw Error('network'); return r.text(); });
+  var sawLogin=false,sawResponse=false;
+  function get(u,options){
+    var opts=options||{};
+    opts.credentials='include';opts.cache='no-store';
+    return fetch(u,opts).then(function(r){
+      if(!r.ok || new URL(r.url).origin!==location.origin)throw Error('network');
+      return r.arrayBuffer().then(function(buf){
+        var ct=r.headers.get('content-type')||'';
+        var cs=(ct.match(/charset\s*=\s*["']?([\w-]+)/i)||[])[1];
+        var decoded=new TextDecoder('utf-8').decode(buf);
+        if(!cs)cs=(decoded.slice(0,4096).match(/charset\s*=\s*["']?([\w-]+)/i)||[])[1];
+        if(cs&&!/^utf-?8$/i.test(cs)){try{return new TextDecoder(cs).decode(buf);}catch(e){}}
+        return decoded;
+      });
+    });
   }
-  function parseHtml(t){
-    return new DOMParser().parseFromString(t,'text/html');
-  }
-
+  function parseHtml(t){ return new DOMParser().parseFromString(t,'text/html'); }
   var steps=['/jsxsd/xsks/xsksap_query','/jsxsd/xsks/xsksap_list'];
   var t0=termOf(document);
-  if(t0) steps.unshift('/jsxsd/xsks/xsksap_list?xnxqid='+encodeURIComponent(t0));
-
-  var i=0;
-  function next(){
-    if(i>=steps.length){ finish(scanFrames()); return; }
-    var u=steps[i++];
+  if(t0)steps.unshift('/jsxsd/xsks/xsksap_list?xnxqid='+encodeURIComponent(t0));
+  function inspect(t,allowEmpty){
+    if(isLogin(t)){sawLogin=true;return null;}
+    sawResponse=true;
+    return parseTables(parseHtml(t),allowEmpty);
+  }
+  function querySelected(d,v){
+    var u='/jsxsd/xsks/xsksap_list?xnxqid='+encodeURIComponent(v);
     get(u).then(function(t){
-      if(isLogin(t)){ campusBridge.post(JSON.stringify({type:'login',filled:false})); return; }
-      var d=parseHtml(t);
-      var items=parseTables(d,/xsksap_list\?xnxqid=.+/.test(u));
-      if((items && items.length)||confirmedEmpty){ finish(items); return; }
+      var items=inspect(t,true);
+      if(items&&items.length||confirmedEmpty){finish(items);return;}
+      // Use the school's own read-only query form when it explicitly uses POST.
+      var f=Array.from(d.querySelectorAll('form')).find(function(el){
+        try{
+          var url=new URL(el.getAttribute('action')||'',location.origin+'/jsxsd/xsks/xsksap_query');
+          return url.origin===location.origin && /^\/jsxsd\/xsks\/xsksap_list(?:\.do)?$/.test(url.pathname)
+            && (el.getAttribute('method')||'').toLowerCase()==='post';
+        }catch(e){return false;}
+      });
+      if(!f){next();return;}
+      var action=new URL(f.getAttribute('action'),location.origin+'/jsxsd/xsks/xsksap_query');
+      var field=f.querySelector('[name=xnxqid],[name=xnxq]');
+      if(!field){next();return;}
+      var body=new URLSearchParams();body.set(field.name,v);
+      get(action.pathname,{method:'POST',body:body}).then(function(t2){
+        var items2=inspect(t2,true);
+        if(items2&&items2.length||confirmedEmpty){finish(items2);return;}
+        next();
+      }).catch(function(){next();});
+    }).catch(function(){next();});
+  }
+  function next(){
+    if(!steps.length){
+      var last=scanFrames();
+      if(last.length||confirmedEmpty){finish(last);return;}
+      campusBridge.post(JSON.stringify({type:sawResponse?'unparsed':sawLogin?'login':'network'}));return;
+    }
+    var u=steps.shift();
+    get(u).then(function(t){
+      var items=inspect(t,/xsksap_list\?xnxqid=.+/.test(u));
+      if(items&&items.length||confirmedEmpty){finish(items);return;}
+      if(!items){next();return;}
       if(u.indexOf('xsksap_query')>=0){
-        var v=termOf(d);
-        if(v){
-          get('/jsxsd/xsks/xsksap_list?xnxqid='+encodeURIComponent(v)).then(function(t2){
-            if(isLogin(t2)){ campusBridge.post(JSON.stringify({type:'login',filled:false})); return; }
-            var it2=parseTables(parseHtml(t2),true);
-            if((it2 && it2.length)||confirmedEmpty){ finish(it2); } else { next(); }
-          }).catch(function(){ next(); });
-          return;
-        }
+        var d=parseHtml(t), v=termOf(d);
+        if(v){querySelected(d,v);return;}
       }
       next();
-    }).catch(function(){ next(); });
+    }).catch(function(){next();});
   }
   next();
 })()

@@ -328,6 +328,15 @@ internal fun EduPortalScreen(
                             }
                         }
                     }
+                    if (isEduOrigin(view?.url, accepted) && !loading) {
+                        TextButton(onClick = {
+                            view?.let { web ->
+                                eduOrigin(web.url, accepted)?.let { origin ->
+                                    web.loadUrl(origin + eduQueryPath(kind))
+                                }
+                            }
+                        }) { Text("打开官方" + itemName + "查询页", fontSize = 11.sp) }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         CampusOutlinedButton(onClick = { reload() }, modifier = Modifier.weight(1f)) {
                             Text("重试网页", fontSize = 12.sp)

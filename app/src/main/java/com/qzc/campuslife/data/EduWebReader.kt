@@ -65,6 +65,10 @@ private const val EDU_OLD_HTTP_KEY = "edu_allow_legacy_http"
 private const val EDU_POLICY_MIGRATED = "edu_https_policy_v1"
 private const val EDU_VERIFIED_SESSION = "edu_verified_https_session"
 internal enum class EduReadKind { COURSES, EXAMS }
+internal fun eduQueryPath(kind: EduReadKind): String = when(kind) {
+    EduReadKind.COURSES -> "/jsxsd/xskb/xskb_list.do"
+    EduReadKind.EXAMS -> "/jsxsd/xsks/xsksap_query"
+}
 
 internal fun eduOrigin(url: String?, allowCompat: Boolean = false): String? = runCatching {
     val u = URI(url.orEmpty())
@@ -194,7 +198,10 @@ internal const val EDU_PAGE_STATE = """
   var bodyText=(document.body&&document.body.innerText||'').trim();
   if(/应用未对接认证服务|尚未接入统一身份认证|Unauthorized Service/i.test(bodyText))return 'service_unavailable';
   var pwd=document.querySelector('input[type=password]');
-  if(pwd || document.querySelector('#userAccount,#loginForm,#RANDOMCODE')) return 'login';
+  if(document.querySelector('#userAccount,#loginForm,#RANDOMCODE') ||
+    (pwd && (pwd.offsetWidth||pwd.offsetHeight) && document.querySelector('input[name=username],#username'))) return 'login';
+  // Legacy academic portal uses a frameset without text in the top-level document.
+  if(document.querySelector('frame,iframe')) return 'page';
   if(!document.body) return 'blank';
   if((document.body.innerText||'').trim().length<2 && !document.querySelector('input,iframe,canvas,img')) return 'blank';
   return 'page';
@@ -221,7 +228,7 @@ internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, all
               var r=JSON.parse(raw);
               if(r.type==='grabbed') window[$key]=JSON.stringify({type:'grabbed',items:r.items,stat:r.stat,term:r.term,emptyConfirmed:r.emptyConfirmed});
               else if(r.type==='login') window[$key]=JSON.stringify({type:'login'});
-              else if(r.type==='html'||r.type==='unparsed'||r.type==='network') window[$key]=JSON.stringify({type:r.type});
+              else if(r.type==='html'||r.type==='unparsed'||r.type==='network'||r.type==='partial') window[$key]=JSON.stringify({type:r.type});
             }catch(e){}
           }};
           $parser;
@@ -230,7 +237,7 @@ internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, all
     """.trimIndent())
     check(launched == "true") { "教务页面尚未就绪，请登录后重试" }
     return try {
-        val payload = withTimeoutOrNull(15_000L) {
+        val payload = withTimeoutOrNull(25_000L) {
             var result: JSONObject? = null
             while (result == null) {
                 delay(350)
@@ -242,7 +249,9 @@ internal suspend fun readAuthorizedEduPage(view: WebView, kind: EduReadKind, all
         when (payload.optString("type")) {
             "grabbed" -> payload
             "login" -> error("教务登录已失效，请重新登录")
-            "network" -> error("教务网络不可用，原数据已保留")
+            "network" -> error("教务查询接口无响应，原数据已保留；可打开官方查询页后再读取")
+            "partial" -> error("识别到课表但部分课程未完整解析，原课表已保留")
+            "unparsed" -> error("已连接教务，但未识别到查询表格；请打开官方查询页后再读取")
             else -> error("未读到可确认的教务数据，原数据已保留；可进入官方网页查看后重试")
         }
     } finally {
@@ -302,7 +311,7 @@ private suspend fun readEduInBackground(ctx: Context, kind: EduReadKind): JSONOb
         val prefs = IcsStore.prefs(ctx)
         val allowCompat = prefs.getBoolean(EDU_COMPAT_ACK, false)
         val expectedOrigin = eduOrigin(prefs.getString(EDU_VERIFIED_ORIGIN, null), allowCompat)
-        val endpoint = expectedOrigin?.plus("/jsxsd/")
+        val endpoint = expectedOrigin?.plus(eduQueryPath(kind))
         if (!prefs.getBoolean(EDU_VERIFIED_SESSION, false) || endpoint == null ||
             CookieManager.getInstance().getCookie(endpoint).isNullOrBlank()) {
             error("尚未登录教务，请先在教务登录页完成官方认证")
